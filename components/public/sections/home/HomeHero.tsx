@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import {
@@ -8,7 +8,6 @@ import {
   motion,
   MotionValue,
   useInView,
-  useMotionTemplate,
   useMotionValue,
   useReducedMotion,
   useScroll,
@@ -16,64 +15,74 @@ import {
   useTransform,
 } from "framer-motion";
 
+/**
+ * Everything except the headline is drawn at 89% of its authored size.
+ * 0.8 / 0.9 = 0.89, so at the default 90% browser zoom the hero looks like it does at 80%.
+ * Change this one number to make the hero bigger or smaller.
+ */
+const SCALE = 0.89;
+const z = { zoom: SCALE } as const;
+
+/**
+ * FULL-SCREEN FIT
+ * The hero is exactly one screen tall: from wherever it starts on the page down to the
+ * bottom edge of the viewport, so nothing from the next section peeks in underneath.
+ * Its content is then measured and scaled down (never up) just enough to fit that
+ * space, so the Story chapters at the bottom are never cut off on short screens.
+ *
+ * HEADER_PX is the fixed header's height at the top of the page (h-20 = 80px). If your
+ * layout already pads <main> by the header height the hero simply starts lower; if it
+ * does not, the hero pads itself. Either way it ends at the bottom of the screen.
+ */
+const HEADER_PX = 80;
+const BOTTOM_PAD = 28; // breathing room above the bottom edge / scroll cue
+const MIN_FIT = 0.6; // never shrink the content below 60%
+
+function useFit(
+  sectionRef: React.RefObject<HTMLElement | null>,
+  contentRef: React.RefObject<HTMLElement | null>,
+) {
+  const [fit, setFit] = useState({ top: HEADER_PX, pad: 0, scale: 1 });
+
+  useEffect(() => {
+    const sec = sectionRef.current;
+    const box = contentRef.current;
+    if (!sec || !box) return;
+
+    const measure = () => {
+      const top = Math.max(0, Math.round(sec.getBoundingClientRect().top + window.scrollY));
+      const height = Math.max(0, window.innerHeight - top);
+      const pad = Math.max(0, HEADER_PX - top);
+      const avail = height - pad - BOTTOM_PAD;
+      const natural = box.offsetHeight; // unaffected by the transform scale below
+      const raw = natural > 0 ? avail / natural : 1;
+      const scale = Math.round(Math.min(1, Math.max(MIN_FIT, raw)) * 1000) / 1000;
+      setFit((p) => (p.top === top && p.pad === pad && Math.abs(p.scale - scale) < 0.004 ? p : { top, pad, scale }));
+    };
+
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(box);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [sectionRef, contentRef]);
+
+  return fit;
+}
+
 /* ------------------------------------------------------------------ */
-/* 1. CUSTOM ICONS                                                    */
+/* Icons                                                              */
 /* ------------------------------------------------------------------ */
 type IconProps = { className?: string };
-const part = "origin-center [transform-box:fill-box]";
 
-function CanvasIcon({ className }: IconProps) {
+function Arrow({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden>
-      <rect
-        x="5" y="2" width="14" height="14" rx="3.2"
-        stroke="currentColor" strokeWidth="1.5" opacity="0.5"
-        className={`${part} transition-transform duration-500 ease-out group-hover:-translate-y-[1.5px] group-hover:-rotate-6`}
-      />
-      <rect
-        x="3.5" y="6.5" width="17" height="15" rx="3.2"
-        stroke="currentColor" strokeWidth="1.6" fill="currentColor" fillOpacity="0.18"
-        className={`${part} transition-transform duration-500 ease-out group-hover:translate-y-[1px] group-hover:rotate-3`}
-      />
-      <path
-        d="M12 10.2c.35 2 1.1 2.75 3.1 3.1-2 .35-2.75 1.1-3.1 3.1-.35-2-1.1-2.75-3.1-3.1 2-.35 2.75-1.1 3.1-3.1Z"
-        fill="currentColor"
-        className={`${part} transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:rotate-[180deg] group-hover:scale-[1.35]`}
-      />
+      <path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
-  );
-}
-
-function CraftIcon({ className }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden>
-      <g className={`${part} transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:rotate-90`}>
-        <path d="M12 2.5 21.5 12 12 21.5 2.5 12 12 2.5Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-        <path d="M12 2.5V8M12 16v5.5M2.5 12H8M16 12h5.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" opacity="0.6" />
-      </g>
-      <path
-        d="M12 8.2 15.8 12 12 15.8 8.2 12 12 8.2Z" fill="currentColor"
-        className={`${part} transition-transform duration-500 ease-out group-hover:scale-[1.3] group-hover:-rotate-90`}
-      />
-    </svg>
-  );
-}
-
-function SwapArrow({ className }: IconProps) {
-  const arrow = (
-    <svg viewBox="0 0 24 24" fill="none" className="h-full w-full" aria-hidden>
-      <path d="M4 12h15M13.5 6l6 6-6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-  return (
-    <span className={`relative inline-block overflow-hidden ${className ?? ""}`} aria-hidden>
-      <span className="absolute inset-0 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-[140%]">
-        {arrow}
-      </span>
-      <span className="absolute inset-0 -translate-x-[140%] transition-transform duration-500 delay-75 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0">
-        {arrow}
-      </span>
-    </span>
   );
 }
 
@@ -119,6 +128,7 @@ function AiIcon({ className }: IconProps) {
 /* ------------------------------------------------------------------ */
 const EASE = [0.16, 1, 0.3, 1] as const;
 const cn = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(" ");
+const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
 const focusRing =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2";
@@ -132,6 +142,82 @@ const rise = {
     transition: { duration: 1, ease: EASE, delay: d },
   }),
 };
+
+/* ------------------------------------------------------------------ */
+/* Joy: click confetti + cursor sparkles                              */
+/* ------------------------------------------------------------------ */
+const POP_COLORS = ["#f97316", "#fbbf24", "#fb923c", "#fde68a", "#f472b6", "#34d399", "#60a5fa"];
+
+type Spark = { id: number; x: number; y: number; kind: "trail" | "burst" };
+
+function Burst({ x, y, onDone }: { x: number; y: number; onDone: () => void }) {
+  const pieces = useMemo(
+    () =>
+      Array.from({ length: 20 }, (_, n) => ({
+        a: (n / 20) * Math.PI * 2 + rand(-0.25, 0.25),
+        d: rand(70, 190),
+        w: rand(6, 11),
+        h: rand(6, 14),
+        t: rand(0.9, 1.5),
+        rot: rand(-420, 420),
+        round: n % 3 === 0,
+        color: POP_COLORS[n % POP_COLORS.length],
+      })),
+    [],
+  );
+
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    const t = window.setTimeout(() => done.current(), 1700);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  return (
+    <span className="absolute" style={{ left: x, top: y }}>
+      {pieces.map((p, n) => (
+        <motion.span
+          key={n}
+          className="absolute block"
+          style={{
+            width: p.w,
+            height: p.h,
+            marginLeft: -p.w / 2,
+            marginTop: -p.h / 2,
+            background: p.color,
+            borderRadius: p.round ? 9999 : 2,
+          }}
+          initial={{ x: 0, y: 0, opacity: 1, scale: 1, rotate: 0 }}
+          animate={{
+            x: Math.cos(p.a) * p.d,
+            y: Math.sin(p.a) * p.d + 60,
+            opacity: 0,
+            scale: 0.5,
+            rotate: p.rot,
+          }}
+          transition={{ duration: p.t, ease: EASE }}
+        />
+      ))}
+    </span>
+  );
+}
+
+function Trail({ x, y, onDone }: { x: number; y: number; onDone: () => void }) {
+  const size = useMemo(() => rand(10, 18), []);
+  const color = useMemo(() => POP_COLORS[Math.floor(rand(0, 4))], []);
+  return (
+    <motion.span
+      className="absolute leading-none"
+      style={{ left: x, top: y, fontSize: size, marginLeft: -size / 2, marginTop: -size / 2, color }}
+      initial={{ opacity: 0.95, scale: 1, y: 0, rotate: 0 }}
+      animate={{ opacity: 0, scale: 0.3, y: 26, rotate: 90 }}
+      transition={{ duration: 0.85, ease: "easeOut" }}
+      onAnimationComplete={onDone}
+    >
+      ✦
+    </motion.span>
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /* Story                                                              */
@@ -162,7 +248,7 @@ function Story({ reduce }: { reduce: boolean }) {
   }, [i, started, reduce]);
 
   return (
-    <div className="mt-8 w-full max-w-md sm:mt-14">
+    <div className="mt-5 w-full max-w-md sm:mt-6">
       <div className="grid grid-cols-4 gap-1.5 sm:gap-2" role="group" aria-label="Invitation journey">
         {CHAPTERS.map((c, n) => {
           const done = n < i;
@@ -383,17 +469,21 @@ function FloatingChip({ chip, px, py, reduce }: { chip: ChipSpec; px: MotionValu
   return (
     <motion.div aria-hidden style={reduce ? undefined : { x, y }} className={cn("pointer-events-none absolute z-[5]", chip.pos)}>
       <motion.div initial={reduce ? false : { opacity: 0, scale: 0.9, y: 24 }} animate={{ opacity: 1, scale: 1, y: 0 }} transition={{ duration: 1, ease: EASE, delay: chip.delay }}>
+        {/* hover: the chip pops, tilts and reveals its subtitle */}
         <motion.div
           animate={reduce ? undefined : { y: [0, -10, 0] }}
           transition={{ duration: chip.float, repeat: Infinity, ease: "easeInOut" }}
-          className="flex max-w-[15rem] items-center gap-3 rounded-2xl border border-white/70 bg-white/70 px-4 py-3 shadow-[0_20px_40px_-20px_rgba(154,52,18,0.4)] backdrop-blur-xl"
+          whileHover={reduce ? undefined : { scale: 1.07, rotate: -2.5 }}
+          whileTap={reduce ? undefined : { scale: 0.96 }}
+          style={z}
+          className="group pointer-events-auto flex max-w-[15rem] cursor-default items-center gap-3 rounded-2xl border border-white/70 bg-white/70 px-4 py-3 shadow-[0_20px_40px_-20px_rgba(154,52,18,0.4)] backdrop-blur-xl transition-shadow hover:shadow-[0_26px_50px_-18px_rgba(249,115,22,0.5)]"
         >
-          <span className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-full", chip.tone)}>
+          <span className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-transform duration-300 group-hover:rotate-[12deg] group-hover:scale-110", chip.tone)}>
             <Icon className="h-[22px] w-[22px]" />
           </span>
           <span className="text-left">
             <span className="block text-sm font-bold text-gray-900">{chip.title}</span>
-            <span className="hidden text-xs font-medium leading-snug text-gray-500 2xl:block">{chip.sub}</span>
+            <span className="hidden text-xs font-medium leading-snug text-gray-500 group-hover:block min-[1400px]:block">{chip.sub}</span>
           </span>
         </motion.div>
       </motion.div>
@@ -402,156 +492,23 @@ function FloatingChip({ chip, px, py, reduce }: { chip: ChipSpec; px: MotionValu
 }
 
 /* ------------------------------------------------------------------ */
-/* 2. CTA BUTTONS                                                     */
+/* Buttons: flat, solid, standard SaaS style                          */
 /* ------------------------------------------------------------------ */
-
-function useMagnet(reduce: boolean, strength = 0.28) {
-  const x = useMotionValue(0);
-  const y = useMotionValue(0);
-  const lx = useMotionValue(0);
-  const ly = useMotionValue(0);
-  const sx = useSpring(x, { stiffness: 260, damping: 18, mass: 0.5 });
-  const sy = useSpring(y, { stiffness: 260, damping: 18, mass: 0.5 });
-  const spotlight = useMotionTemplate`radial-gradient(160px circle at ${lx}px ${ly}px, rgba(255,255,255,0.5), transparent 70%)`;
-
-  const onPointerMove = (e: React.PointerEvent<HTMLElement>) => {
-    if (reduce || e.pointerType === "touch") return;
-    const r = e.currentTarget.getBoundingClientRect();
-    lx.set(e.clientX - r.left);
-    ly.set(e.clientY - r.top);
-    x.set((e.clientX - r.left - r.width / 2) * strength);
-    y.set((e.clientY - r.top - r.height / 2) * strength);
-  };
-  const onPointerLeave = () => {
-    x.set(0);
-    y.set(0);
-  };
-  return { sx, sy, spotlight, onPointerMove, onPointerLeave };
-}
-
-function PrimaryButton({ reduce }: { reduce: boolean }) {
-  const m = useMagnet(reduce);
+function Cta({ href, label, variant }: { href: string; label: string; variant: "primary" | "secondary" }) {
   return (
-    <motion.div
-      initial="rest"
-      animate="rest"
-      whileHover="hover"
-      whileTap={{ scale: 0.95 }}
-      style={reduce ? undefined : { x: m.sx, y: m.sy }}
-      onPointerMove={m.onPointerMove}
-      onPointerLeave={m.onPointerLeave}
-      transition={{ type: "spring", stiffness: 400, damping: 22 }}
-      className="group relative flex flex-1 sm:flex-none"
+    <Link
+      href={href}
+      className={cn(
+        "group inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-3 font-[family-name:var(--font-display)] text-[13px] font-semibold shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] sm:min-w-[15rem] sm:flex-none sm:px-7 sm:py-3.5 sm:text-base",
+        variant === "primary"
+          ? "bg-orange-500 text-white hover:bg-orange-600"
+          : "border border-gray-300 bg-white text-gray-900 hover:bg-gray-50",
+        focusRing,
+      )}
     >
-      <span aria-hidden className="pointer-events-none absolute -inset-3 rounded-[1.6rem] bg-orange-400/50 opacity-0 blur-2xl transition-opacity duration-500 group-hover:opacity-100" />
-      
-      <Link
-        href="/templates"
-        className={cn(
-          "relative flex w-full cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-xl bg-[#f97316] p-2 shadow-[0_18px_40px_-14px_rgba(249,115,22,0.95),inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-3px_0_rgba(154,52,18,0.3)] sm:min-w-[20rem] sm:rounded-2xl sm:p-3",
-          focusRing,
-        )}
-      >
-        <motion.span
-          aria-hidden
-          className="absolute inset-0"
-          style={{
-            backgroundImage: "linear-gradient(110deg,#fb8a3c 0%,#f97316 30%,#ffb347 50%,#f97316 70%,#fb8a3c 100%)",
-            backgroundSize: "300% 100%",
-          }}
-          animate={reduce ? undefined : { backgroundPosition: ["0% 50%", "300% 50%"] }}
-          transition={{ duration: 8, repeat: Infinity, ease: "linear" }}
-        />
-        <span aria-hidden className="absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/25 to-transparent" />
-        
-        {!reduce && (
-          <motion.span aria-hidden style={{ background: m.spotlight }} className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
-        )}
-
-        <span className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] ring-1 ring-white/30 backdrop-blur-sm sm:h-12 sm:w-12 sm:rounded-xl">
-          <CanvasIcon className="h-5 w-5 drop-shadow-[0_1px_2px_rgba(154,52,18,0.4)] sm:h-6 sm:w-6" />
-        </span>
-
-        <span className="relative z-10 flex min-w-0 flex-1 flex-col text-left leading-tight sm:px-2">
-          <span className="whitespace-nowrap font-[family-name:var(--font-display)] text-[12px] font-bold text-white sm:text-lg">
-            Explore Templates
-          </span>
-          <span className="hidden whitespace-nowrap text-xs font-medium text-white/80 sm:block">
-            Start in minutes
-          </span>
-        </span>
-
-        <span className="relative z-10 hidden h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-orange-600 shadow-[0_6px_14px_-4px_rgba(154,52,18,0.55)] transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-110 sm:flex">
-          <SwapArrow className="h-5 w-5" />
-        </span>
-      </Link>
-    </motion.div>
-  );
-}
-
-function SecondaryButton({ reduce }: { reduce: boolean }) {
-  const m = useMagnet(reduce, 0.22);
-  return (
-    <motion.div
-      initial="rest"
-      animate="rest"
-      whileHover="hover"
-      whileTap={{ scale: 0.95 }}
-      style={reduce ? undefined : { x: m.sx, y: m.sy }}
-      onPointerMove={m.onPointerMove}
-      onPointerLeave={m.onPointerLeave}
-      transition={{ type: "spring", stiffness: 400, damping: 22 }}
-      className="group relative flex flex-1 sm:flex-none"
-    >
-      <span aria-hidden className="pointer-events-none absolute -inset-3 rounded-[1.6rem] bg-amber-400/30 opacity-0 blur-2xl transition-opacity duration-500 group-hover:opacity-100" />
-      
-      <span className="relative flex w-full overflow-hidden rounded-xl bg-gradient-to-b from-white/30 to-white/5 p-[1.5px] shadow-[0_18px_40px_-14px_rgba(0,0,0,0.65)] sm:min-w-[20rem] sm:rounded-2xl">
-        {!reduce && (
-          <motion.span
-            aria-hidden
-            className="absolute left-1/2 top-1/2 aspect-square w-[170%] -translate-x-1/2 -translate-y-1/2 opacity-40 transition-opacity duration-500 group-hover:opacity-100"
-            style={{ background: "conic-gradient(from 0deg, transparent 0deg, transparent 240deg, #f59e0b 300deg, #fef3c7 340deg, transparent 360deg)" }}
-            animate={{ rotate: 360 }}
-            transition={{ duration: 3.2, repeat: Infinity, ease: "linear" }}
-          />
-        )}
-        
-        <Link
-          href="/craft"
-          className={cn(
-            "relative flex w-full cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-[0.6rem] bg-gradient-to-b from-[#303030] to-[#181818] p-2 sm:rounded-[0.9rem] sm:p-3",
-            focusRing,
-          )}
-        >
-          <span aria-hidden className="absolute inset-0 bg-[radial-gradient(120%_120%_at_0%_0%,rgba(249,115,22,0.22),transparent_55%)]" />
-          
-          {!reduce && (
-            <motion.span
-              aria-hidden
-              variants={{ rest: { x: "-160%" }, hover: { x: "320%", transition: { duration: 0.9, ease: "easeInOut" } } }}
-              className="absolute inset-y-0 w-14 -skew-x-12 bg-gradient-to-r from-transparent via-amber-200/40 to-transparent"
-            />
-          )}
-
-          <span className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-amber-300/25 to-orange-500/10 text-orange-400 ring-1 ring-amber-300/30 transition-[color,box-shadow] duration-500 group-hover:text-amber-200 group-hover:shadow-[0_0_24px_rgba(252,211,77,0.55)] sm:h-12 sm:w-12 sm:rounded-xl">
-            <CraftIcon className="h-5 w-5 sm:h-6 sm:w-6" />
-          </span>
-
-          <span className="relative z-10 flex min-w-0 flex-1 flex-col text-left leading-tight sm:px-2">
-            <span className="whitespace-nowrap font-[family-name:var(--font-display)] text-[12px] font-bold text-white sm:text-lg">
-              Craft Your Vision
-            </span>
-            <span className="hidden whitespace-nowrap text-xs font-medium text-amber-200/80 sm:block">
-              Talk to our team
-            </span>
-          </span>
-
-          <span className="relative z-10 hidden h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/20 text-white/80 transition-colors duration-500 group-hover:border-amber-300/60 group-hover:text-amber-200 sm:flex">
-            <SwapArrow className="h-5 w-5" />
-          </span>
-        </Link>
-      </span>
-    </motion.div>
+      <span className="whitespace-nowrap">{label}</span>
+      <Arrow className="hidden h-4 w-4 transition-transform group-hover:translate-x-1 sm:block" />
+    </Link>
   );
 }
 
@@ -561,8 +518,10 @@ function SecondaryButton({ reduce }: { reduce: boolean }) {
 export function HomeHero() {
   const reduce = useReducedMotion() ?? false;
   const sectionRef = useRef<HTMLElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const inView = useInView(sectionRef, { amount: 0.1 });
   const wide = useMinWidth(1280);
+  const fit = useFit(sectionRef, contentRef);
 
   const mx = useMotionValue(0);
   const my = useMotionValue(0);
@@ -580,17 +539,42 @@ export function HomeHero() {
   const photoY = useTransform(scrollYProgress, [0, 1], [0, 60]);
   const cueOpacity = useTransform(scrollYProgress, [0, 0.15], [1, 0]);
 
+  // joy: sparkles follow the mouse, a click pops confetti
+  const [sparks, setSparks] = useState<Spark[]>([]);
+  const sparkId = useRef(0);
+  const lastTrail = useRef(0);
+
+  const addSpark = (kind: Spark["kind"], clientX: number, clientY: number) => {
+    const rect = sectionRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const id = ++sparkId.current;
+    setSparks((s) => (s.length > 40 ? s : [...s, { id, kind, x: clientX - rect.left, y: clientY - rect.top }]));
+  };
+  const removeSpark = (id: number) => setSparks((s) => s.filter((p) => p.id !== id));
+
   const onPointerMove = (e: React.PointerEvent) => {
     if (reduce || e.pointerType === "touch") return;
     mx.set(e.clientX / window.innerWidth - 0.5);
     my.set(e.clientY / window.innerHeight - 0.5);
+
+    const now = performance.now();
+    if (now - lastTrail.current > 90) {
+      lastTrail.current = now;
+      addSpark("trail", e.clientX, e.clientY);
+    }
+  };
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (reduce) return;
+    addSpark("burst", e.clientX, e.clientY);
   };
 
   return (
     <section
       ref={sectionRef}
       onPointerMove={onPointerMove}
-      className="relative flex min-h-[100svh] w-full items-center justify-center overflow-hidden bg-[#fffafb]"
+      onPointerDown={onPointerDown}
+      style={{ height: `calc(100svh - ${fit.top}px)`, paddingTop: fit.pad }}
+      className="relative flex w-full items-center justify-center overflow-hidden bg-[#fffafb]"
     >
       <motion.div aria-hidden style={reduce ? undefined : { x: bgX, y: bgY }} className="absolute inset-0 z-0 hidden lg:block">
         <motion.div style={reduce ? undefined : { y: photoY }} className="absolute inset-0">
@@ -619,63 +603,85 @@ export function HomeHero() {
 
       {wide && CHIPS.map((chip) => <FloatingChip key={chip.id} chip={chip} px={px} py={py} reduce={reduce} />)}
 
-      <motion.div
-        style={reduce ? undefined : { y: contentY, opacity: contentOpacity }}
-        className="relative z-10 mx-auto flex max-w-5xl flex-col items-center px-4 pb-12 pt-20 text-center sm:px-6 sm:pb-24 sm:pt-28 lg:px-8"
+      {/* Fit wrapper: scales the whole block down just enough to fit this screen */}
+      <div
+        className="relative z-10 flex w-full justify-center"
+        style={{ transform: `scale(${fit.scale})`, transformOrigin: "center center" }}
       >
         <motion.div
-          custom={0.5}
-          variants={rise}
-          initial={reduce ? false : "hidden"}
-          animate="visible"
-          className="mb-4 inline-flex items-center gap-2 rounded-full border border-orange-200/70 bg-white/60 px-3 py-1 shadow-sm backdrop-blur-md sm:mb-5 sm:px-4 sm:py-1.5"
+          ref={contentRef}
+          style={reduce ? undefined : { y: contentY, opacity: contentOpacity }}
+          className="mx-auto flex max-w-5xl flex-col items-center px-4 py-4 text-center sm:px-6 sm:py-6 lg:px-8"
         >
-          <span className="relative flex h-1.5 w-1.5">
-            {!reduce && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-orange-400 opacity-75" />}
-            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-orange-500" />
-          </span>
-          <span className="font-[family-name:var(--font-display)] text-[10px] font-bold tracking-wide text-gray-800 sm:text-xs">
-            The new standard in digital invitations
-          </span>
+          <motion.div
+            style={z}
+            custom={0.5}
+            variants={rise}
+            initial={reduce ? false : "hidden"}
+            animate="visible"
+            className="mb-4 inline-flex items-center gap-2 rounded-full border border-orange-200/70 bg-white/60 px-3 py-1 shadow-sm backdrop-blur-md sm:mb-5 sm:px-4 sm:py-1.5"
+          >
+            <span className="relative flex h-1.5 w-1.5">
+              {!reduce && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-orange-400 opacity-75" />}
+              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-orange-500" />
+            </span>
+            <span className="font-[family-name:var(--font-display)] text-[10px] font-bold tracking-wide text-gray-800 sm:text-xs">
+              The new standard in digital invitations
+            </span>
+          </motion.div>
+
+          {/* Headline is already sized by viewport width/height, so it is not scaled again. */}
+          <h1 className="mb-4 max-w-4xl font-[family-name:var(--font-display)] text-[2.25rem] font-bold leading-[1.05] tracking-tight text-gray-900 sm:mb-5 sm:text-5xl md:text-6xl lg:text-[clamp(3rem,min(5.6vw,10vh),4.75rem)]">
+            <Words text="Choose a masterpiece," start={0.7} reduce={reduce} />
+            <br className="hidden sm:block" />
+            <Words text="or craft a grand entrance." start={1.15} reduce={reduce} shimmer />
+          </h1>
+
+          <motion.p
+            style={z}
+            custom={1.5}
+            variants={rise}
+            initial={reduce ? false : "hidden"}
+            animate="visible"
+            className="mb-6 max-w-[95%] font-[family-name:var(--font-body)] text-sm font-medium leading-relaxed text-gray-700 sm:mb-8 sm:max-w-3xl sm:text-lg"
+          >
+            Browse our meticulously crafted templates to personalize in minutes, or partner with our design studio to build a 100% bespoke website for your special day.
+          </motion.p>
+
+          <motion.div
+            style={z}
+            custom={1.7}
+            variants={rise}
+            initial={reduce ? false : "hidden"}
+            animate="visible"
+            className="flex w-full max-w-sm flex-row items-center justify-center gap-3 sm:max-w-none sm:gap-4"
+          >
+            <Cta href="/templates" label="Explore Templates" variant="primary" />
+            <Cta href="/craft" label="Craft Your Vision" variant="secondary" />
+          </motion.div>
+
+          <motion.div style={z} custom={1.95} variants={rise} initial={reduce ? false : "hidden"} animate="visible" className="flex w-full justify-center">
+            <Story reduce={reduce} />
+          </motion.div>
         </motion.div>
+      </div>
 
-        <h1 className="mb-4 max-w-4xl font-[family-name:var(--font-display)] text-[2.25rem] font-bold leading-[1.05] tracking-tight text-gray-900 sm:mb-5 sm:text-5xl md:text-6xl lg:text-[clamp(3rem,min(5.6vw,10vh),4.75rem)]">
-          <Words text="Choose a masterpiece," start={0.7} reduce={reduce} />
-          <br className="hidden sm:block" />
-          <Words text="or craft a grand entrance." start={1.15} reduce={reduce} shimmer />
-        </h1>
-
-        <motion.p
-          custom={1.5}
-          variants={rise}
-          initial={reduce ? false : "hidden"}
-          animate="visible"
-          className="mb-6 max-w-[95%] font-[family-name:var(--font-body)] text-[13px] font-medium leading-relaxed text-gray-700 sm:mb-10 sm:max-w-3xl sm:text-lg"
-        >
-          Browse our meticulously crafted templates to personalize in minutes, or partner with our design studio to build a 100% bespoke website for your special day.
-        </motion.p>
-
-        <motion.div
-          custom={1.7}
-          variants={rise}
-          initial={reduce ? false : "hidden"}
-          animate="visible"
-          className="flex w-full max-w-sm flex-row items-center justify-center gap-3 sm:max-w-none sm:gap-5"
-        >
-          <PrimaryButton reduce={reduce} />
-          <SecondaryButton reduce={reduce} />
-        </motion.div>
-
-        <motion.div custom={1.95} variants={rise} initial={reduce ? false : "hidden"} animate="visible" className="flex w-full justify-center">
-          <Story reduce={reduce} />
-        </motion.div>
-      </motion.div>
+      {/* Sparkle trail + click confetti (decorative, never blocks clicks) */}
+      <div aria-hidden className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+        {sparks.map((s) =>
+          s.kind === "burst" ? (
+            <Burst key={s.id} x={s.x} y={s.y} onDone={() => removeSpark(s.id)} />
+          ) : (
+            <Trail key={s.id} x={s.x} y={s.y} onDone={() => removeSpark(s.id)} />
+          ),
+        )}
+      </div>
 
       {!reduce && (
         <motion.div
           aria-hidden
           style={{ opacity: cueOpacity }}
-          className="pointer-events-none absolute bottom-4 left-1/2 z-10 hidden -translate-x-1/2 sm:block [@media(max-height:860px)]:hidden"
+          className="pointer-events-none absolute bottom-3 left-1/2 z-10 hidden -translate-x-1/2 sm:block [@media(max-height:760px)]:hidden"
         >
           <div className="flex h-9 w-5 justify-center rounded-full border-2 border-gray-400/60 pt-1.5">
             <motion.span

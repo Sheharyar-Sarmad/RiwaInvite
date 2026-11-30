@@ -24,9 +24,8 @@ import {
   Loader2,
   CreditCard,
   RefreshCcw,
-  CalendarCheck,
   ShoppingCart,
-  FileText, // 👈 Added this icon
+  FileText,
   type LucideIcon,
 } from "lucide-react";
 import Image from "next/image";
@@ -89,8 +88,7 @@ export const NAV: NavGroup[] = [
         label: "Purchases",
         href: "/admin/dashboard/purchases",
         icon: ShoppingCart,
-      }, 
-      // 👇 Added Payment Logs here
+      },
       {
         label: "Payment Logs",
         href: "/admin/dashboard/payment-logs",
@@ -291,12 +289,16 @@ function SidebarBody({
             [&::-webkit-scrollbar-button]:hidden"
         >
           {NAV.map((group, i) => (
-            <motion.div
+            // FIX: was <motion.div initial={{ opacity: 0 }} ...>. If that
+            // entrance animation never completed, the whole nav stayed
+            // invisible. A CSS entrance animation cannot get stuck hidden.
+            <div
               key={group.label}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.05 * i, duration: 0.25 }}
-              className="relative mb-2"
+              style={{
+                animationDelay: `${50 * i}ms`,
+                animationFillMode: "backwards",
+              }}
+              className="relative mb-2 animate-in fade-in slide-in-from-bottom-2 duration-300"
             >
               {collapsed ? (
                 i > 0 && (
@@ -382,7 +384,7 @@ function SidebarBody({
                   );
                 })}
               </ul>
-            </motion.div>
+            </div>
           ))}
         </nav>
       </div>

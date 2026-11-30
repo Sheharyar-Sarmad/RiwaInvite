@@ -87,7 +87,7 @@ class Settings {
     // LLM / AI
     this.aiEncryptionKey = this.getRequired("AI_ENCRYPTION_KEY");
     this.assertValidEncryptionKey(this.aiEncryptionKey);
-    this.apiBase = this.getString("API_BASE", "http://localhost:8000/api/v1");
+    this.apiBase = this.getString("API_BASE", "http://localhost:3000/api/v1");
     this.llmModel = this.getString("LLM_MODEL", "openai/gpt-oss-120b");
     this.fallbackLlmModel = this.getString(
       "FALLBACK_LLM_MODEL",

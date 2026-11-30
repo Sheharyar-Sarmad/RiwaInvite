@@ -1,7 +1,7 @@
 "use client";
 
 import { ReactNode, useEffect, useRef, useState } from "react";
-import { motion, useMotionValue, useSpring } from "framer-motion";
+import { motion, useMotionValue, useReducedMotion, useSpring } from "framer-motion";
 import {
   useAdminAnalytics,
   OverallBusinessData, UsersData, InvitationsData, RsvpsData,
@@ -17,6 +17,12 @@ import {
   FileText, CheckCircle, Calendar, ShieldCheck, Heart, DollarSign, LucideIcon,
 } from "lucide-react";
 
+/**
+ * Debug switch. Set to false to re-run "Test 2" (sticky command bar removed).
+ * Everything else on the page stays the same either way.
+ */
+const SHOW_COMMAND_BAR = true;
+
 type Range = "7d" | "30d" | "90d" | "all";
 
 const SECTIONS: { id: string; label: string; blurb: string; icon: LucideIcon; accent: Accent }[] = [
@@ -30,11 +36,23 @@ const SECTIONS: { id: string; label: string; blurb: string; icon: LucideIcon; ac
   { id: "templates", label: "Templates", blurb: "Which designs perform best", icon: FileText, accent: "teal" },
 ];
 
+const RANGES = ["7d", "30d", "90d", "all"] as const;
 const fmt = (n?: number) => (n ?? 0).toLocaleString("en-US");
+
+/** True only once data has loaded and the series is empty (so we don't flash "no data" while loading). */
+const none = (loaded: unknown, arr?: readonly unknown[] | null) => !!loaded && !arr?.length;
+
+/** AdminShell scrolls inside <main>, not the window: walk up to find the real scroller. */
+function findScroller(from: HTMLElement | null): HTMLElement | null {
+  let el = from?.parentElement ?? null;
+  while (el && !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) el = el.parentElement;
+  return el;
+}
 
 export function DashboardAnalytics() {
   const [range, setRange] = useState<Range>("7d");
   const [active, setActive] = useState(SECTIONS[0].id);
+  const reduce = useReducedMotion();
 
   const { data: overview } = useAdminAnalytics<OverallBusinessData>("overall_business", range);
   const { data: users } = useAdminAnalytics<UsersData>("users", range);
@@ -45,15 +63,18 @@ export function DashboardAnalytics() {
   const { data: orders } = useAdminAnalytics<OrdersData>("orders", range);
   const { data: templates } = useAdminAnalytics<TemplatesData>("templates", range);
 
-  // AdminShell scrolls inside <main>, not the window, so find the real scroller
-  // and feed its progress to the bar under the header.
   const rootRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const scrollerRef = useRef<HTMLElement | null>(null);
+  const spyLockUntil = useRef(0); // scrollspy is paused while a chip-click scroll is in flight
+
   const rawProgress = useMotionValue(0);
   const progress = useSpring(rawProgress, { stiffness: 140, damping: 28, mass: 0.4 });
 
+  // Scroll progress bar
   useEffect(() => {
-    let el: HTMLElement | null = rootRef.current?.parentElement ?? null;
-    while (el && !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) el = el.parentElement;
+    const el = findScroller(rootRef.current);
+    scrollerRef.current = el;
     const target: HTMLElement | Window = el ?? window;
 
     const read = () => {
@@ -73,94 +94,114 @@ export function DashboardAnalytics() {
     };
   }, [rawProgress]);
 
-  // Scrollspy: highlights the nav chip of the section crossing the middle of the viewport
+  // Scrollspy: observes against the real scroller (not the window) and ignores
+  // updates while a click-to-jump scroll is running, so the chip never flickers.
   useEffect(() => {
     const els = SECTIONS.map((s) => document.getElementById(s.id)).filter(Boolean) as HTMLElement[];
     const io = new IntersectionObserver(
-      (entries) => entries.forEach((e) => e.isIntersecting && setActive(e.target.id)),
-      { rootMargin: "-30% 0px -60% 0px" }
+      (entries) => {
+        if (Date.now() < spyLockUntil.current) return;
+        for (const e of entries) if (e.isIntersecting) setActive(e.target.id);
+      },
+      { root: scrollerRef.current, rootMargin: "-30% 0px -60% 0px" }
     );
     els.forEach((el) => io.observe(el));
     return () => io.disconnect();
   }, []);
 
-  // Keep the active chip visible in the horizontally scrolling nav
+  // Keep the active chip centred in the horizontal nav. This scrolls ONLY the nav
+  // (scrollTo on the nav element), never the page, so it can't fight the main scroller.
   useEffect(() => {
-    document.getElementById(`nav-${active}`)?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
-  }, [active]);
+    const nav = navRef.current;
+    const chip = document.getElementById(`nav-${active}`);
+    if (!nav || !chip) return;
+    const left = Math.max(0, chip.offsetLeft - (nav.clientWidth - chip.offsetWidth) / 2);
+    nav.scrollTo({ left, behavior: reduce ? "auto" : "smooth" });
+  }, [active, reduce]);
 
   const activeRgb = ACCENTS[SECTIONS.find((s) => s.id === active)?.accent ?? "orange"];
-  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+
+  const jump = (id: string) => {
+    setActive(id);
+    spyLockUntil.current = Date.now() + 900;
+    document.getElementById(id)?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  };
 
   return (
     <div ref={rootRef} className="space-y-16 pb-32">
       {/* Sticky command bar: title, range, section nav, scroll progress */}
-      <div className="sticky top-2 z-30 overflow-hidden rounded-2xl border border-neutral-900/[0.08] bg-white/55 shadow-[0_8px_30px_rgba(0,0,0,0.04)] backdrop-blur-xl">
-        <div className="flex flex-col gap-3 px-4 pt-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="font-[family-name:var(--font-display)] text-xl font-semibold tracking-tight text-neutral-900">
-            Analytics Overview
-          </h2>
+      {SHOW_COMMAND_BAR && (
+        <div className="sticky top-2 z-30 overflow-hidden rounded-2xl border border-neutral-900/[0.08] bg-white/75 shadow-[0_8px_30px_rgba(0,0,0,0.04)] backdrop-blur-md">
+          <div className="flex flex-col gap-3 px-4 pt-3 sm:flex-row sm:items-center sm:justify-between">
+            <h2 className="font-[family-name:var(--font-display)] text-xl font-semibold tracking-tight text-neutral-900">
+              Analytics Overview
+            </h2>
 
-          <div className="relative flex items-center rounded-xl border border-neutral-900/[0.08] bg-white/70 p-1">
-            {(["7d", "30d", "90d", "all"] as const).map((r) => (
-              <button
-                key={r}
-                onClick={() => setRange(r)}
-                className={`relative rounded-lg px-4 py-1.5 text-xs font-medium transition-colors ${
-                  range === r ? "text-white" : "text-neutral-500 hover:text-neutral-900"
-                }`}
-              >
-                {range === r && (
-                  <motion.span
-                    layoutId="range-pill"
-                    className="absolute inset-0 rounded-lg bg-neutral-900 shadow-md"
-                    transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                  />
-                )}
-                <span className="relative">{r === "all" ? "All time" : `Last ${r}`}</span>
-              </button>
-            ))}
+            <div role="group" aria-label="Date range" className="relative flex items-center self-start rounded-xl border border-neutral-900/[0.08] bg-white/70 p-1 sm:self-auto">
+              {RANGES.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRange(r)}
+                  aria-pressed={range === r}
+                  className={`relative touch-manipulation rounded-lg px-3 py-2 text-xs font-medium transition-colors [-webkit-tap-highlight-color:transparent] sm:px-4 sm:py-1.5 ${
+                    range === r ? "text-white" : "text-neutral-500 hover:text-neutral-900"
+                  }`}
+                >
+                  {range === r && (
+                    <motion.span
+                      layoutId="range-pill"
+                      className="absolute inset-0 rounded-lg bg-neutral-900 shadow-md"
+                      transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                    />
+                  )}
+                  <span className="relative">{r === "all" ? "All time" : `Last ${r}`}</span>
+                </button>
+              ))}
+            </div>
           </div>
+
+          <nav
+            ref={navRef}
+            aria-label="Dashboard sections"
+            className="relative flex touch-pan-x gap-1 overflow-x-auto overscroll-x-contain px-3 pb-3 pt-3 [mask-image:linear-gradient(to_right,transparent,#000_14px,#000_calc(100%-14px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {SECTIONS.map((s) => {
+              const on = active === s.id;
+              const rgb = ACCENTS[s.accent];
+              return (
+                <button
+                  key={s.id}
+                  id={`nav-${s.id}`}
+                  type="button"
+                  onClick={() => jump(s.id)}
+                  aria-current={on ? "true" : undefined}
+                  className={`relative flex shrink-0 touch-manipulation items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors [-webkit-tap-highlight-color:transparent] ${
+                    on ? "text-neutral-900" : "text-neutral-500 hover:text-neutral-800"
+                  }`}
+                >
+                  {on && (
+                    <motion.span
+                      layoutId="nav-pill"
+                      className="absolute inset-0 rounded-lg"
+                      style={{ background: `rgb(${rgb} / 0.12)`, boxShadow: `inset 0 0 0 1px rgb(${rgb} / 0.3)` }}
+                      transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                    />
+                  )}
+                  <s.icon className="relative size-3.5" style={{ color: on ? `rgb(${rgb})` : undefined }} />
+                  <span className="relative">{s.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <motion.div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-left transition-colors duration-500"
+            style={{ scaleX: progress, backgroundColor: `rgb(${activeRgb})` }}
+          />
         </div>
-
-        <nav
-          aria-label="Dashboard sections"
-          className="flex gap-1 overflow-x-auto px-3 pb-3 pt-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {SECTIONS.map((s) => {
-            const on = active === s.id;
-            const rgb = ACCENTS[s.accent];
-            return (
-              <button
-                key={s.id}
-                id={`nav-${s.id}`}
-                onClick={() => jump(s.id)}
-                aria-current={on ? "true" : undefined}
-                className={`relative flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                  on ? "text-neutral-900" : "text-neutral-500 hover:text-neutral-800"
-                }`}
-              >
-                {on && (
-                  <motion.span
-                    layoutId="nav-pill"
-                    className="absolute inset-0 rounded-lg"
-                    style={{ background: `rgb(${rgb} / 0.12)`, boxShadow: `inset 0 0 0 1px rgb(${rgb} / 0.3)` }}
-                    transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                  />
-                )}
-                <s.icon className="relative size-3.5" style={{ color: on ? `rgb(${rgb})` : undefined }} />
-                <span className="relative">{s.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        <motion.div
-          aria-hidden
-          className="absolute inset-x-0 bottom-0 h-[2px] origin-left transition-colors duration-500"
-          style={{ scaleX: progress, backgroundColor: `rgb(${activeRgb})` }}
-        />
-      </div>
+      )}
 
       {/* 1. OVERVIEW */}
       <Section id="overview">
@@ -180,7 +221,9 @@ export function DashboardAnalytics() {
           <MetricCard title="Users in database" value={fmt(users?.totalUsers)} icon={Users} accent="sky" delay={0.15} />
         </div>
         <DashboardCard title="User growth" description="New registrations over time" accent="sky" loading={!users} live>
-          <div className="h-[300px]"><CustomAreaChart data={users?.growthChart || []} dataKey="count" xKey="date" /></div>
+          <ChartBox h={300} empty={none(users, users?.growthChart)}>
+            <CustomAreaChart data={users?.growthChart || []} dataKey="count" xKey="date" />
+          </ChartBox>
         </DashboardCard>
       </Section>
 
@@ -194,11 +237,15 @@ export function DashboardAnalytics() {
         <div className="grid gap-4 md:grid-cols-2">
           <MetricCard title="Invitations created" value={fmt(invites?.totalInvitations)} icon={Mail} accent="violet" delay={0.05} />
           <DashboardCard title="Invitation status" description="Draft, published and archived" accent="violet" loading={!invites} delay={0.1}>
-            <div className="h-[250px]"><CustomPieChart data={invites?.statusBreakdown || []} /></div>
+            <ChartBox h={250} empty={none(invites, invites?.statusBreakdown)}>
+              <CustomPieChart data={invites?.statusBreakdown || []} />
+            </ChartBox>
           </DashboardCard>
         </div>
         <DashboardCard title="Invitations created per day" description="Creation trend" accent="violet" loading={!invites}>
-          <div className="h-[250px]"><CustomAreaChart data={invites?.timeline || []} dataKey="count" xKey="date" /></div>
+          <ChartBox h={250} empty={none(invites, invites?.timeline)}>
+            <CustomAreaChart data={invites?.timeline || []} dataKey="count" xKey="date" />
+          </ChartBox>
         </DashboardCard>
       </Section>
 
@@ -208,11 +255,15 @@ export function DashboardAnalytics() {
           <MetricCard title="Total RSVPs" value={fmt(rsvps?.totalRsvps)} icon={CheckCircle} accent="rose" delay={0.05} />
           <MetricCard title="Expected guests" value={fmt(rsvps?.expectedGuests)} icon={Users} accent="rose" delay={0.1} />
           <DashboardCard title="RSVP status" description="Attending and declined" className="md:col-span-2" accent="rose" loading={!rsvps} delay={0.15}>
-            <div className="h-[200px]"><CustomPieChart data={rsvps?.statusBreakdown || []} /></div>
+            <ChartBox h={200} empty={none(rsvps, rsvps?.statusBreakdown)}>
+              <CustomPieChart data={rsvps?.statusBreakdown || []} />
+            </ChartBox>
           </DashboardCard>
         </div>
         <DashboardCard title="RSVP responses over time" description="When guests respond" accent="rose" loading={!rsvps}>
-          <div className="h-[300px]"><CustomAreaChart data={rsvps?.timeline || []} dataKey="count" xKey="date" /></div>
+          <ChartBox h={300} empty={none(rsvps, rsvps?.timeline)}>
+            <CustomAreaChart data={rsvps?.timeline || []} dataKey="count" xKey="date" />
+          </ChartBox>
         </DashboardCard>
       </Section>
 
@@ -222,11 +273,15 @@ export function DashboardAnalytics() {
           <MetricCard title="Active subscriptions" value={fmt(subs?.activeSubscriptions)} icon={CreditCard} accent="amber" delay={0.05} />
           <MetricCard title="Churned or canceled" value={fmt(subs?.churnedSubscriptions)} icon={TrendingUp} accent="rose" delay={0.1} />
           <DashboardCard title="Plan distribution" description="Which plans people pick" accent="amber" loading={!subs} delay={0.15}>
-            <div className="h-[220px]"><CustomPieChart data={subs?.planBreakdown || []} /></div>
+            <ChartBox h={220} empty={none(subs, subs?.planBreakdown)}>
+              <CustomPieChart data={subs?.planBreakdown || []} />
+            </ChartBox>
           </DashboardCard>
         </div>
         <DashboardCard title="New subscriptions" description="New subscribers over time" accent="amber" loading={!subs}>
-          <div className="h-[250px]"><CustomAreaChart data={subs?.timeline || []} dataKey="count" xKey="date" /></div>
+          <ChartBox h={250} empty={none(subs, subs?.timeline)}>
+            <CustomAreaChart data={subs?.timeline || []} dataKey="count" xKey="date" />
+          </ChartBox>
         </DashboardCard>
       </Section>
 
@@ -235,14 +290,20 @@ export function DashboardAnalytics() {
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           <MetricCard title="Total orders" value={fmt(orders?.totalOrders)} icon={ShoppingBag} accent="indigo" delay={0.05} />
           <DashboardCard title="Order status" description="Completed and pending" accent="indigo" loading={!orders} delay={0.1}>
-            <div className="h-[220px]"><CustomPieChart data={orders?.statusBreakdown || []} /></div>
+            <ChartBox h={220} empty={none(orders, orders?.statusBreakdown)}>
+              <CustomPieChart data={orders?.statusBreakdown || []} />
+            </ChartBox>
           </DashboardCard>
           <DashboardCard title="Order types" description="What users are buying" accent="indigo" loading={!orders} delay={0.15}>
-            <div className="h-[220px]"><CustomBarChart data={orders?.typeBreakdown || []} dataKey="value" yKey="name" /></div>
+            <ChartBox h={220} empty={none(orders, orders?.typeBreakdown)}>
+              <CustomBarChart data={orders?.typeBreakdown || []} dataKey="value" yKey="name" />
+            </ChartBox>
           </DashboardCard>
         </div>
         <DashboardCard title="Order volume" description="Daily transactions" accent="indigo" loading={!orders}>
-          <div className="h-[250px]"><CustomAreaChart data={orders?.timeline || []} dataKey="count" xKey="date" /></div>
+          <ChartBox h={250} empty={none(orders, orders?.timeline)}>
+            <CustomAreaChart data={orders?.timeline || []} dataKey="count" xKey="date" />
+          </ChartBox>
         </DashboardCard>
       </Section>
 
@@ -255,16 +316,46 @@ export function DashboardAnalytics() {
         </div>
         <div className="grid gap-4 md:grid-cols-2">
           <DashboardCard title="Top templates" description="Most used designs" accent="teal" loading={!templates} delay={0.05}>
-            <div className="h-[250px]"><CustomBarChart data={templates?.topTemplates || []} dataKey="value" yKey="name" /></div>
+            <ChartBox h={250} empty={none(templates, templates?.topTemplates)}>
+              <CustomBarChart data={templates?.topTemplates || []} dataKey="value" yKey="name" />
+            </ChartBox>
           </DashboardCard>
           <DashboardCard title="Template status" description="Draft and published" accent="teal" loading={!templates} delay={0.1}>
-            <div className="h-[250px]"><CustomPieChart data={templates?.statusBreakdown || []} /></div>
+            <ChartBox h={250} empty={none(templates, templates?.statusBreakdown)}>
+              <CustomPieChart data={templates?.statusBreakdown || []} />
+            </ChartBox>
           </DashboardCard>
         </div>
         <DashboardCard title="Templates added" description="When new designs ship" accent="teal" loading={!templates}>
-          <div className="h-[250px]"><CustomAreaChart data={templates?.timeline || []} dataKey="count" xKey="date" /></div>
+          <ChartBox h={250} empty={none(templates, templates?.timeline)}>
+            <CustomAreaChart data={templates?.timeline || []} dataKey="count" xKey="date" />
+          </ChartBox>
         </DashboardCard>
       </Section>
+    </div>
+  );
+}
+
+/**
+ * Wrapper for every chart on the page.
+ *  - touch-pan-y: vertical swipes over a chart always scroll the page (the effective
+ *    touch-action of the chart's children is limited to this, so nothing inside can trap a swipe).
+ *  - No text selection or tap flash while inspecting, and no focus outline after a click.
+ *  - Friendly empty state instead of a blank box when a range has no data.
+ */
+function ChartBox({ h, empty, children }: { h: number; empty?: boolean; children: ReactNode }) {
+  return (
+    <div
+      className="relative touch-pan-y select-none [-webkit-tap-highlight-color:transparent] [&_.recharts-surface]:outline-none [&_.recharts-wrapper]:outline-none"
+      style={{ height: h }}
+    >
+      {empty ? (
+        <div className="grid h-full place-items-center rounded-xl border border-dashed border-neutral-900/15 text-sm text-neutral-500">
+          No data in this range
+        </div>
+      ) : (
+        children
+      )}
     </div>
   );
 }

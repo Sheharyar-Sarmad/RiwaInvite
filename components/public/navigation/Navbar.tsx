@@ -8,6 +8,7 @@ import {
   motion,
   useScroll,
   useSpring,
+  useTransform,
   useMotionValueEvent,
 } from "framer-motion";
 import { Menu } from "lucide-react";
@@ -27,7 +28,7 @@ import { cn } from "@/lib/utils";
 import { apiClient } from "@/lib/api/api_base";
 import { MobileSidebar } from "./MobileSidebar";
 import { WhatsAppNavButton } from "./WhatsappButton";
-import { NavbarScene } from "./NavbarScene";
+import { NavbarScene, NAV_BURST_EVENT } from "./NavbarScene";
 import {
   NAV_LINKS,
   type NavCategory,
@@ -155,6 +156,16 @@ function CategoryThumb({ cat, size }: { cat: NavCategory; size: string }) {
   );
 }
 
+/* Light sweep that glides across a button on hover (parent needs `group relative overflow-hidden`) */
+function Shine() {
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/40 to-transparent opacity-0 transition-all duration-700 ease-out group-hover:left-[120%] group-hover:opacity-100"
+    />
+  );
+}
+
 export function Navbar() {
   const pathname = usePathname();
   const [isHidden, setIsHidden] = useState(false);
@@ -173,6 +184,9 @@ export function Navbar() {
     damping: 28,
     mass: 0.4,
   });
+  // glowing spark that rides the tip of the reading-progress bar
+  const headLeft = useTransform(progress, (v) => `${v * 100}%`);
+  const headOpacity = useTransform(progress, [0, 0.01, 0.995, 1], [0, 1, 1, 0]);
 
   useMotionValueEvent(scrollY, "change", (latest) => {
     const previous = scrollY.getPrevious() ?? 0;
@@ -256,6 +270,16 @@ export function Navbar() {
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname?.startsWith(href);
 
+  // Logo click pops a little confetti burst in the 3D backdrop
+  const popConfetti = (e: React.MouseEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    window.dispatchEvent(
+      new CustomEvent(NAV_BURST_EVENT, {
+        detail: { x: r.left + r.width / 2, y: r.top + r.height / 2 },
+      }),
+    );
+  };
+
   return (
     <>
       <motion.header
@@ -281,19 +305,27 @@ export function Navbar() {
           <Link
             href="/"
             aria-label="Riwainvite home"
+            onClick={popConfetti}
             className="group flex items-center gap-2.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400/60"
           >
-            <Image
-              src="/logo.png"
-              alt="Riwainvite Logo"
-              width={44}
-              height={44}
-              priority
-              className={cn(
-                "object-contain transition-all duration-300 group-hover:rotate-[-6deg]",
-                isScrolled ? "h-9 w-9" : "h-11 w-11",
-              )}
-            />
+            <motion.span
+              className="inline-flex"
+              whileHover={{ rotate: [0, -14, 10, -6, 0], scale: 1.08 }}
+              whileTap={{ scale: 0.92 }}
+              transition={{ duration: 0.6, ease: "easeInOut" }}
+            >
+              <Image
+                src="/logo.png"
+                alt="Riwainvite Logo"
+                width={44}
+                height={44}
+                priority
+                className={cn(
+                  "object-contain transition-all duration-300",
+                  isScrolled ? "h-9 w-9" : "h-11 w-11",
+                )}
+              />
+            </motion.span>
             <span
               className={cn(
                 "inline-block font-bold tracking-tight text-stone-900 transition-all duration-300",
@@ -302,6 +334,12 @@ export function Navbar() {
               )}
             >
               Riwainvite
+            </span>
+            <span
+              aria-hidden
+              className="-ml-1.5 -mt-4 scale-50 text-xs text-amber-400 opacity-0 transition-all duration-300 group-hover:rotate-12 group-hover:scale-110 group-hover:opacity-100"
+            >
+              ✦
             </span>
           </Link>
 
@@ -351,7 +389,7 @@ export function Navbar() {
                             <NavigationMenuLink asChild>
                               <Link
                                 href={`/templates?category=${cat.slug}`}
-                                className="group flex items-center gap-3 rounded-xl p-2 transition-colors hover:bg-orange-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400/60"
+                                className="group flex items-center gap-3 rounded-xl p-2 transition-all hover:-translate-y-0.5 hover:bg-orange-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400/60"
                               >
                                 <CategoryThumb cat={cat} size="h-14 w-14" />
                                 <span className="flex min-w-0 flex-col gap-0.5">
@@ -365,7 +403,7 @@ export function Navbar() {
                                       {cat.name}
                                     </span>
                                     {typeof cat.template_count === "number" && (
-                                      <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-semibold leading-none text-orange-600">
+                                      <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-semibold leading-none text-orange-600 transition-transform group-hover:scale-110">
                                         {cat.template_count}
                                       </span>
                                     )}
@@ -388,11 +426,12 @@ export function Navbar() {
                         <Link
                           href="/templates"
                           className={cn(
-                            "rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400/60",
+                            "group relative overflow-hidden rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400/60",
                             display,
                           )}
                         >
-                          All templates
+                          <span className="relative">All templates</span>
+                          <Shine />
                         </Link>
                       </NavigationMenuLink>
                     </div>
@@ -434,11 +473,12 @@ export function Navbar() {
               <Link
                 href="/dashboard"
                 className={cn(
-                  "rounded-xl bg-gradient-to-b from-orange-500 to-orange-600 px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_18px_-6px_rgba(249,115,22,0.6)] transition-all hover:-translate-y-0.5 hover:shadow-[0_10px_24px_-6px_rgba(249,115,22,0.7)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400",
+                  "group relative overflow-hidden rounded-xl bg-gradient-to-b from-orange-500 to-orange-600 px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_18px_-6px_rgba(249,115,22,0.6)] transition-all hover:-translate-y-0.5 hover:shadow-[0_10px_24px_-6px_rgba(249,115,22,0.7)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400",
                   display,
                 )}
               >
-                Dashboard
+                <span className="relative">Dashboard</span>
+                <Shine />
               </Link>
             ) : (
               <div className="flex items-center gap-1">
@@ -455,11 +495,12 @@ export function Navbar() {
                   ref={ctaRef}
                   href="/register"
                   className={cn(
-                    "rounded-xl bg-gradient-to-b from-orange-500 to-orange-600 px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_18px_-6px_rgba(249,115,22,0.6)] transition-shadow hover:shadow-[0_10px_24px_-6px_rgba(249,115,22,0.75)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400",
+                    "group relative overflow-hidden rounded-xl bg-gradient-to-b from-orange-500 to-orange-600 px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_18px_-6px_rgba(249,115,22,0.6)] transition-shadow hover:shadow-[0_10px_24px_-6px_rgba(249,115,22,0.75)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400",
                     display,
                   )}
                 >
-                  Get Started
+                  <span className="relative">Get Started</span>
+                  <Shine />
                 </Link>
               </div>
             )}
@@ -477,7 +518,7 @@ export function Navbar() {
               onClick={() => setIsMobileOpen(true)}
               aria-label="Open menu"
               aria-expanded={isMobileOpen}
-              className="rounded-xl border border-orange-100 bg-white/70 p-2 text-stone-700 transition-colors hover:bg-orange-50 hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400/60"
+              className="rounded-xl border border-orange-100 bg-white/70 p-2 text-stone-700 transition-all hover:bg-orange-50 hover:text-orange-600 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400/60"
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -489,6 +530,11 @@ export function Navbar() {
           aria-hidden
           style={{ scaleX: progress }}
           className="absolute inset-x-0 -bottom-px h-[2px] origin-left bg-gradient-to-r from-orange-500 via-amber-400 to-orange-500"
+        />
+        <motion.span
+          aria-hidden
+          style={{ left: headLeft, opacity: headOpacity }}
+          className="pointer-events-none absolute -bottom-[4px] h-2 w-2 -translate-x-1/2 rounded-full bg-amber-300 shadow-[0_0_10px_3px_rgba(251,191,36,0.8)]"
         />
       </motion.header>
 

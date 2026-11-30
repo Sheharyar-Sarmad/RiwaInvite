@@ -1,180 +1,458 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { OctahedronGeometry, SphereGeometry, type Mesh } from "three";
+import {
+  OctahedronGeometry,
+  Shape,
+  ShapeGeometry,
+  SphereGeometry,
+  type Mesh,
+  type MeshBasicMaterial,
+} from "three";
 
 /**
- * Slow-falling, rotating geometric "diamonds" (Octahedrons)
- * and soft glowing particles. Visuals are unchanged from the original NavbarScene.
- * (Unused @react-three/drei imports - Float, Environment - were removed.)
+ * Navbar backdrop, now playful:
+ *  - diamonds + glow orbs drift across the REAL navbar size (they used to fall through a
+ *    10-unit tall world while the navbar is under 1 unit tall, so most were off-screen)
+ *  - they gently scatter away from the cursor and spin faster when it is close
+ *  - tiny 4-point stars twinkle in the background
+ *  - the cursor leaves a trail of sparkles, and clicking empty navbar space (or the logo)
+ *    pops a little confetti burst
  */
 
 type Frameloop = "always" | "demand" | "never";
 
-// Individual falling element
-function FallingElement({
-  position,
-  speed,
-  rotationSpeed,
-  color,
-  isWireframe,
+/** Shared, mutable input written by NavbarScene (pixels relative to the navbar). */
+export type SceneInput = {
+  x: number;
+  y: number;
+  inside: boolean;
+  bursts: { x: number; y: number }[];
+};
+
+const ZOOM = 100; // 100px = 1 world unit
+const PALETTE = ["#f97316", "#fb923c", "#fdba74", "#fbbf24", "#fde68a"];
+const CONFETTI = ["#f97316", "#fbbf24", "#fb923c", "#fde68a", "#f472b6", "#34d399"];
+const rand = (a: number, b: number) => a + Math.random() * (b - a);
+
+type Bounds = { w: number; h: number };
+
+/** Pixel position (relative to the navbar) -> world position. */
+function toWorld(px: number, py: number, b: Bounds): [number, number] {
+  return [px / ZOOM - b.w / 2, b.h / 2 - py / ZOOM];
+}
+
+/** 4-point sparkle star */
+function makeStarGeometry() {
+  const s = new Shape();
+  const points = 8;
+  for (let i = 0; i < points; i++) {
+    const r = i % 2 === 0 ? 1 : 0.26;
+    const a = (i / points) * Math.PI * 2 + Math.PI / 2;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) s.moveTo(x, y);
+    else s.lineTo(x, y);
+  }
+  s.closePath();
+  return new ShapeGeometry(s);
+}
+
+/* ------------------------------ drifting diamonds ------------------------------ */
+
+type DiamondSeed = {
+  nx: number;
+  ny: number;
+  z: number;
+  drift: number;
+  fall: number;
+  bob: number;
+  phase: number;
+  spin: [number, number];
+  color: string;
+  wire: boolean;
+};
+
+function Diamond({
+  seed,
+  bounds,
+  input,
   geometry,
 }: {
-  position: [number, number, number];
-  speed: number;
-  rotationSpeed: [number, number];
-  color: string;
-  isWireframe: boolean;
+  seed: DiamondSeed;
+  bounds: MutableRefObject<Bounds>;
+  input: MutableRefObject<SceneInput>;
   geometry: OctahedronGeometry;
 }) {
   const ref = useRef<Mesh>(null);
+  const p = useRef({ x: 0, y: 0, vx: 0, vy: 0, ready: false });
 
-  useFrame((_, rawDelta) => {
-    if (!ref.current) return;
-    const delta = Math.min(rawDelta, 0.05); // no big jump after a pause
-    // Slow, continuous downward movement
-    ref.current.position.y -= speed * delta;
+  useFrame((state, rawDelta) => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const dt = Math.min(rawDelta, 0.05);
+    const b = bounds.current;
+    const s = p.current;
 
-    // Gentle rotation
-    ref.current.rotation.x += rotationSpeed[0] * delta;
-    ref.current.rotation.y += rotationSpeed[1] * delta;
-
-    // Reset to top when it falls below the screen
-    if (ref.current.position.y < -5) {
-      ref.current.position.y = 5;
-      // Randomize x position slightly on reset for organic feel
-      ref.current.position.x = (Math.random() - 0.5) * 20;
+    if (!s.ready) {
+      s.x = (seed.nx - 0.5) * b.w;
+      s.y = (seed.ny - 0.5) * b.h;
+      s.ready = true;
     }
+
+    // calm drift: slow sideways glide + a slight fall
+    s.x += seed.drift * dt;
+    s.y -= seed.fall * dt;
+
+    // scatter away from the cursor
+    let boost = 0;
+    const input_ = input.current;
+    if (input_.inside) {
+      const [wx, wy] = toWorld(input_.x, input_.y, b);
+      const dx = s.x - wx;
+      const dy = s.y - wy;
+      const d = Math.hypot(dx, dy) || 0.0001;
+      const R = 1.1;
+      if (d < R) {
+        const f = (R - d) / R;
+        s.vx += (dx / d) * f * 9 * dt;
+        s.vy += (dy / d) * f * 9 * dt;
+        boost = f * 6;
+      }
+    }
+    const damp = Math.exp(-2.6 * dt);
+    s.vx *= damp;
+    s.vy *= damp;
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+
+    // wrap around the visible area
+    const mx = b.w / 2 + 0.4;
+    const my = b.h / 2 + 0.4;
+    if (s.x > mx) s.x = -mx;
+    else if (s.x < -mx) s.x = mx;
+    if (s.y < -my) {
+      s.y = my;
+      s.x = rand(-b.w / 2, b.w / 2);
+    } else if (s.y > my + 0.8) s.y = -my;
+
+    const t = state.clock.elapsedTime;
+    mesh.position.set(s.x, s.y + Math.sin(t * seed.bob + seed.phase) * 0.07, seed.z);
+    mesh.rotation.x += (seed.spin[0] + boost) * dt;
+    mesh.rotation.y += (seed.spin[1] + boost) * dt;
   });
 
   return (
-    <mesh ref={ref} position={position} geometry={geometry}>
+    <mesh ref={ref} geometry={geometry}>
       <meshBasicMaterial
-        color={color}
-        wireframe={isWireframe}
+        color={seed.color}
+        wireframe={seed.wire}
         transparent
-        opacity={isWireframe ? 0.3 : 0.15}
+        opacity={seed.wire ? 0.4 : 0.2}
+        depthWrite={false}
       />
     </mesh>
   );
 }
 
-// A soft glowing point light/particle (unit sphere scaled to `size`, same look as before)
-function GlowParticle({
-  position,
-  size,
-  color,
+/* --------------------------------- glow orbs --------------------------------- */
+
+type OrbSeed = { nx: number; ny: number; size: number; drift: number; phase: number; speed: number };
+
+function Orb({
+  seed,
+  bounds,
   geometry,
 }: {
-  position: [number, number, number];
-  size: number;
-  color: string;
+  seed: OrbSeed;
+  bounds: MutableRefObject<Bounds>;
   geometry: SphereGeometry;
 }) {
   const ref = useRef<Mesh>(null);
-  useFrame((_, rawDelta) => {
-    if (!ref.current) return;
-    const delta = Math.min(rawDelta, 0.05);
-    ref.current.position.y -= 0.2 * delta;
-    if (ref.current.position.y < -5) ref.current.position.y = 5;
+  const x = useRef<number | null>(null);
+
+  useFrame((state, rawDelta) => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const dt = Math.min(rawDelta, 0.05);
+    const b = bounds.current;
+    if (x.current === null) x.current = (seed.nx - 0.5) * b.w;
+    x.current += seed.drift * dt;
+    const mx = b.w / 2 + 0.5;
+    if (x.current > mx) x.current = -mx;
+    else if (x.current < -mx) x.current = mx;
+
+    const t = state.clock.elapsedTime;
+    const pulse = 0.85 + 0.15 * Math.sin(t * seed.speed + seed.phase); // breathing
+    mesh.position.set(x.current, (seed.ny - 0.5) * b.h, -2);
+    mesh.scale.setScalar(seed.size * pulse);
+    (mesh.material as MeshBasicMaterial).opacity = 0.07 + 0.06 * pulse;
   });
 
   return (
-    <mesh ref={ref} position={position} scale={size} geometry={geometry}>
-      <meshBasicMaterial color={color} transparent opacity={0.1} />
+    <mesh ref={ref} geometry={geometry}>
+      <meshBasicMaterial color="#f97316" transparent opacity={0.1} depthWrite={false} />
     </mesh>
   );
 }
 
-function Scene({ frameloop }: { frameloop: Frameloop }) {
-  // In "demand" mode (reduced motion) make sure a frame is drawn when we become active.
+/* ------------------------------ twinkling stars ------------------------------ */
+
+type StarSeed = { nx: number; ny: number; size: number; speed: number; phase: number; color: string };
+
+function Twinkle({
+  seed,
+  bounds,
+  geometry,
+}: {
+  seed: StarSeed;
+  bounds: MutableRefObject<Bounds>;
+  geometry: ShapeGeometry;
+}) {
+  const ref = useRef<Mesh>(null);
+
+  useFrame((state) => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const b = bounds.current;
+    const t = state.clock.elapsedTime;
+    const k = Math.max(0, Math.sin(t * seed.speed + seed.phase)); // mostly off, blinks on
+    mesh.position.set((seed.nx - 0.5) * b.w, (seed.ny - 0.5) * b.h, -1);
+    mesh.scale.setScalar(seed.size * (0.3 + k));
+    mesh.rotation.z = t * 0.4 + seed.phase;
+    (mesh.material as MeshBasicMaterial).opacity = k * 0.75;
+  });
+
+  return (
+    <mesh ref={ref} geometry={geometry}>
+      <meshBasicMaterial color={seed.color} transparent opacity={0} depthWrite={false} />
+    </mesh>
+  );
+}
+
+/* -------------------- sparkle pool: cursor trail + click bursts -------------------- */
+
+type Spark = {
+  life: number;
+  max: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  spin: number;
+  gravity: number;
+};
+
+const POOL = 48;
+
+function SparkPool({
+  bounds,
+  input,
+  geometry,
+}: {
+  bounds: MutableRefObject<Bounds>;
+  input: MutableRefObject<SceneInput>;
+  geometry: ShapeGeometry;
+}) {
+  const meshes = useRef<(Mesh | null)[]>([]);
+  const sparks = useRef<Spark[]>(
+    Array.from({ length: POOL }, () => ({
+      life: 0, max: 1, x: 0, y: 0, vx: 0, vy: 0, size: 0.1, spin: 0, gravity: 0,
+    })),
+  );
+  const cursor = useRef(0);
+  const last = useRef<{ x: number; y: number } | null>(null);
+
+  const spawn = (x: number, y: number, vx: number, vy: number, size: number, max: number, gravity: number) => {
+    const i = cursor.current;
+    cursor.current = (i + 1) % POOL;
+    const s = sparks.current[i];
+    s.life = max;
+    s.max = max;
+    s.x = x;
+    s.y = y;
+    s.vx = vx;
+    s.vy = vy;
+    s.size = size;
+    s.spin = rand(-4, 4);
+    s.gravity = gravity;
+    const m = meshes.current[i];
+    if (m) (m.material as MeshBasicMaterial).color.set(CONFETTI[Math.floor(Math.random() * CONFETTI.length)]);
+  };
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const b = bounds.current;
+    const inp = input.current;
+
+    // click bursts
+    while (inp.bursts.length) {
+      const burst = inp.bursts.shift()!;
+      const [wx, wy] = toWorld(burst.x, burst.y, b);
+      for (let n = 0; n < 16; n++) {
+        const a = (n / 16) * Math.PI * 2 + rand(-0.2, 0.2);
+        const sp = rand(0.8, 2.6);
+        spawn(wx, wy, Math.cos(a) * sp, Math.sin(a) * sp * 0.8, rand(0.06, 0.13), rand(0.7, 1.2), 1.2);
+      }
+    }
+
+    // cursor trail
+    if (inp.inside) {
+      const [wx, wy] = toWorld(inp.x, inp.y, b);
+      const l = last.current;
+      if (!l || Math.hypot(wx - l.x, wy - l.y) > 0.16) {
+        spawn(wx + rand(-0.04, 0.04), wy + rand(-0.04, 0.04), rand(-0.15, 0.15), rand(-0.3, -0.05), rand(0.05, 0.1), rand(0.5, 0.9), 0.2);
+        last.current = { x: wx, y: wy };
+      }
+    } else {
+      last.current = null;
+    }
+
+    // update
+    for (let i = 0; i < POOL; i++) {
+      const s = sparks.current[i];
+      const m = meshes.current[i];
+      if (!m) continue;
+      if (s.life <= 0) {
+        m.visible = false;
+        continue;
+      }
+      s.life -= dt;
+      s.vy -= s.gravity * dt;
+      s.vx *= Math.exp(-1.6 * dt);
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      const k = Math.max(0, s.life / s.max);
+      m.visible = true;
+      m.position.set(s.x, s.y, 1);
+      m.scale.setScalar(s.size * (0.4 + k));
+      m.rotation.z += s.spin * dt;
+      (m.material as MeshBasicMaterial).opacity = k * 0.95;
+    }
+  });
+
+  return (
+    <>
+      {Array.from({ length: POOL }, (_, i) => (
+        <mesh key={i} ref={(el) => { meshes.current[i] = el; }} geometry={geometry} visible={false}>
+          <meshBasicMaterial color="#fbbf24" transparent opacity={0} depthWrite={false} />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
+/* ----------------------------------- scene ----------------------------------- */
+
+function Scene({ frameloop, input }: { frameloop: Frameloop; input: MutableRefObject<SceneInput> }) {
   const invalidate = useThree((s) => s.invalidate);
+  const size = useThree((s) => s.size);
+
   useEffect(() => {
     invalidate();
   }, [frameloop, invalidate]);
 
-  // Shared geometries: 1 octahedron + 1 sphere instead of 25 separate geometries.
-  const diamondGeo = useMemo(() => new OctahedronGeometry(0.15, 0), []);
+  // visible world size, kept in a ref so frames never trigger React renders
+  const bounds = useRef<Bounds>({ w: size.width / ZOOM, h: size.height / ZOOM });
+  bounds.current.w = size.width / ZOOM;
+  bounds.current.h = size.height / ZOOM;
+
+  const diamondGeo = useMemo(() => new OctahedronGeometry(0.13, 0), []);
   const glowGeo = useMemo(() => new SphereGeometry(1, 16, 16), []);
+  const starGeo = useMemo(() => makeStarGeometry(), []);
   useEffect(
     () => () => {
       diamondGeo.dispose();
       glowGeo.dispose();
+      starGeo.dispose();
     },
-    [diamondGeo, glowGeo],
+    [diamondGeo, glowGeo, starGeo],
   );
 
-  // Generate a static array of elements so they don't re-render randomly
-  const elements = useMemo(() => {
-    const colors = ["#f97316", "#fb923c", "#fdba74"]; // Orange gradient palette
-    const items = [];
+  // scale the amount of stuff with the navbar width (phones get fewer)
+  const bucket = Math.round(size.width / 160);
 
-    // Create 15 floating diamonds
-    for (let i = 0; i < 15; i++) {
-      items.push({
-        type: "diamond" as const,
-        position: [
-          (Math.random() - 0.5) * 20, // spread across X
-          (Math.random() - 0.5) * 10, // spread across Y
-          (Math.random() - 0.5) * 5, // slight Z depth
-        ] as [number, number, number],
-        speed: 0.2 + Math.random() * 0.3,
-        rotationSpeed: [Math.random() * 0.5, Math.random() * 0.5] as [number, number],
-        color: colors[Math.floor(Math.random() * colors.length)],
-        isWireframe: Math.random() > 0.5, // Mix of solid and wireframe
-      });
-    }
+  const diamonds = useMemo<DiamondSeed[]>(
+    () =>
+      Array.from({ length: Math.max(8, Math.round(bucket * 1.6)) }, () => ({
+        nx: Math.random(),
+        ny: Math.random(),
+        z: rand(-1, 0.5),
+        drift: rand(0.05, 0.22) * (Math.random() > 0.5 ? 1 : -1),
+        fall: rand(0.01, 0.06),
+        bob: rand(0.6, 1.6),
+        phase: rand(0, Math.PI * 2),
+        spin: [rand(0.2, 0.8), rand(0.2, 0.8)] as [number, number],
+        color: PALETTE[Math.floor(Math.random() * PALETTE.length)],
+        wire: Math.random() > 0.5,
+      })),
+    [bucket],
+  );
 
-    // Create 10 soft glowing background orbs
-    for (let i = 0; i < 10; i++) {
-      items.push({
-        type: "glow" as const,
-        position: [
-          (Math.random() - 0.5) * 25,
-          (Math.random() - 0.5) * 10,
-          -2, // push back
-        ] as [number, number, number],
-        size: 0.1 + Math.random() * 0.2,
-        color: "#f97316",
-      });
-    }
+  const orbs = useMemo<OrbSeed[]>(
+    () =>
+      Array.from({ length: Math.max(5, Math.round(bucket * 0.8)) }, () => ({
+        nx: Math.random(),
+        ny: Math.random(),
+        size: rand(0.12, 0.34),
+        drift: rand(0.03, 0.1) * (Math.random() > 0.5 ? 1 : -1),
+        phase: rand(0, Math.PI * 2),
+        speed: rand(0.5, 1.2),
+      })),
+    [bucket],
+  );
 
-    return items;
-  }, []);
+  const stars = useMemo<StarSeed[]>(
+    () =>
+      Array.from({ length: Math.max(6, Math.round(bucket * 1.2)) }, () => ({
+        nx: Math.random(),
+        ny: Math.random(),
+        size: rand(0.05, 0.11),
+        speed: rand(0.6, 1.8),
+        phase: rand(0, Math.PI * 2),
+        color: Math.random() > 0.35 ? "#fbbf24" : "#fb923c",
+      })),
+    [bucket],
+  );
 
   return (
     <>
       <ambientLight intensity={1} />
-      {elements.map((el, i) => {
-        if (el.type === "diamond") {
-          return <FallingElement key={i} {...el} geometry={diamondGeo} />;
-        }
-        return (
-          <GlowParticle key={i} position={el.position} size={el.size} color={el.color} geometry={glowGeo} />
-        );
-      })}
+      {orbs.map((o, i) => (
+        <Orb key={`o${i}`} seed={o} bounds={bounds} geometry={glowGeo} />
+      ))}
+      {stars.map((s, i) => (
+        <Twinkle key={`s${i}`} seed={s} bounds={bounds} geometry={starGeo} />
+      ))}
+      {diamonds.map((d, i) => (
+        <Diamond key={`d${i}`} seed={d} bounds={bounds} input={input} geometry={diamondGeo} />
+      ))}
+      <SparkPool bounds={bounds} input={input} geometry={starGeo} />
     </>
   );
 }
 
 export function NavbarSceneCanvas({
   frameloop,
+  input,
   onReady,
 }: {
   frameloop: Frameloop;
+  input: MutableRefObject<SceneInput>;
   onReady?: () => void;
 }) {
   return (
     <Canvas
       orthographic
-      camera={{ position: [0, 0, 10], zoom: 100 }} // Zoom makes the objects small and subtle
+      camera={{ position: [0, 0, 10], zoom: ZOOM }}
       dpr={[1, 1.5]}
       gl={{ alpha: true, antialias: true, powerPreference: "low-power" }}
       frameloop={frameloop}
       onCreated={() => onReady?.()}
     >
-      <Scene frameloop={frameloop} />
+      <Scene frameloop={frameloop} input={input} />
     </Canvas>
   );
 }

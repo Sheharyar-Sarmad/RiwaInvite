@@ -206,15 +206,15 @@ export function AdminShell({
           className="relative flex-1 overflow-y-auto px-3 py-5 sm:px-6 sm:py-6 lg:px-8"
         >
           <div ref={contentRef}>
-            <motion.div
-              key="content"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.25, ease: "easeOut" }}
-              className="mx-auto max-w-7xl"
-            >
+            {/*
+              FIX: was a framer-motion <motion.div initial={{ opacity: 0 }} ...>.
+              If that entrance animation never completed, every page rendered
+              inside it stayed invisible. A CSS entrance animation starts from
+              the element's natural (visible) state and cannot get stuck.
+            */}
+            <div className="mx-auto max-w-7xl animate-in fade-in slide-in-from-bottom-2 duration-300">
               {children}
-            </motion.div>
+            </div>
           </div>
         </main>
       </div>
