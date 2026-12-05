@@ -5,8 +5,8 @@ import { Check, Link2, Loader2, X } from "lucide-react";
 import { apiClient } from "@/lib/api/api_base";
 import { cn } from "@/components/user/sections/dashboard/ui/DashboardUI";
 
-// ⚠ Point this at your real check-slug route (the GET that returns { available }).
-const SLUG_CHECK = "/user/dashboard/invitations/check-slug";
+// Public availability check (path is relative to apiClient's baseURL).
+const SLUG_CHECK = "/public/check-slug";
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{1,58}[a-z0-9])$/;
 
 export const normalizeSlug = (s: string) =>
@@ -33,18 +33,29 @@ export function useSlugAvailability(raw: string) {
     if (!raw.trim()) return setState("empty");
     if (!SLUG_RE.test(slug)) return setState("invalid");
     setState("checking");
-    let cancelled = false;
+
+    const ctrl = new AbortController();
     const t = window.setTimeout(async () => {
       try {
-        const res = await apiClient.get(SLUG_CHECK, { params: { slug } });
-        if (!cancelled) setState(res.data?.available ? "available" : "taken");
-      } catch {
-        if (!cancelled) setState("error");
+        const res = await apiClient.get(SLUG_CHECK, {
+          params: { slug },
+          signal: ctrl.signal,
+        });
+        // Supports both { available } and { data: { available } }
+        const body = res.data?.data ?? res.data;
+        setState(body?.available === true ? "available" : "taken");
+      } catch (err: any) {
+        // A canceled request is just a newer keystroke, not a failure
+        if (err?.code === "ERR_CANCELED" || err?.name === "CanceledError") {
+          return;
+        }
+        setState("error");
       }
     }, 400);
+
     return () => {
-      cancelled = true;
       window.clearTimeout(t);
+      ctrl.abort();
     };
   }, [raw, slug]);
 
