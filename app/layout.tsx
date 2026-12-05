@@ -15,6 +15,10 @@ export const metadata: Metadata = {
     template: "%s | RiwaInvite",
   },
 
+   verification: {
+    google: "DXlQyMi_ZgBNk1vRN7QriGIGEysRfo3SUfzR8gorSBM",
+  },
+
   icons: {
     icon: "/logo.png",
     shortcut: "/logo.png",
