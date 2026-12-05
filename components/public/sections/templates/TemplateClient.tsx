@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
@@ -12,6 +12,7 @@ import {
   useMotionTemplate,
   useMotionValue,
   useReducedMotion,
+  useScroll,
   useSpring,
   useTransform,
   Variants,
@@ -27,13 +28,18 @@ import {
   LayoutGrid,
   Crown,
   RefreshCw,
+  ZoomIn,
 } from "lucide-react";
+import { useRef } from "react";
 import { apiClient } from "@/lib/api/api_base";
 import {
   TemplatePreviewModal,
   TemplateData,
 } from "@/components/public/models/TemplatePreviewModel";
 import { AceternitySelect } from "@/components/ui/aceternity-select";
+import { toast } from "@/components/ui/toast";
+import { PageBackdrop } from "@/components/public/effects/PageBackdrop";
+import { Lightbox } from "@/components/public/effects/ImageZoom";
 
 /* -------------------------------------------------------------------------- */
 /*  Constants & helpers                                                       */
@@ -87,13 +93,27 @@ const gridVariants: Variants = {
   show: { transition: { staggerChildren: 0.05 } },
 };
 const cardVariants: Variants = {
-  hidden: { opacity: 0, y: 40, rotateX: -20, scale: 0.94 },
+  hidden: { opacity: 0, y: 40, rotateX: -20, scale: 0.94, filter: "blur(6px)" },
   show: {
     opacity: 1,
     y: 0,
     rotateX: 0,
     scale: 1,
+    filter: "blur(0px)",
     transition: { type: "spring", stiffness: 120, damping: 17 },
+  },
+};
+const pillsParent: Variants = {
+  hidden: {},
+  show: { transition: { staggerChildren: 0.06, delayChildren: 0.55 } },
+};
+const pillChild: Variants = {
+  hidden: { opacity: 0, y: 14, scale: 0.85 },
+  show: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: { type: "spring", stiffness: 260, damping: 18 },
   },
 };
 
@@ -111,6 +131,11 @@ function pageList(page: number, total: number): (number | "gap-l" | "gap-r")[] {
   });
   return out;
 }
+
+const imagesOf = (t: TemplateData) =>
+  Array.from(
+    new Set([t.thumbnailUrl, ...(t.galleryUrls ?? [])].filter(Boolean)),
+  ) as string[];
 
 /* -------------------------------------------------------------------------- */
 /*  Hooks & small components                                                  */
@@ -186,13 +211,21 @@ function MaskedWords({
           <motion.span
             aria-hidden
             variants={wordChild}
-            className={`inline-block origin-bottom-left ${
-              i >= gradientFrom
-                ? "bg-gradient-to-r from-[#f97316] via-amber-500 to-[#f97316] bg-clip-text text-transparent"
-                : ""
-            }`}
+            className="inline-block origin-bottom-left"
           >
-            {w}
+            {i >= gradientFrom ? (
+              <motion.span
+                className="inline-block bg-gradient-to-r from-[#f97316] via-amber-400 to-[#f97316] bg-[length:200%_100%] bg-clip-text text-transparent"
+                animate={
+                  reduce ? undefined : { backgroundPosition: ["0% 50%", "200% 50%"] }
+                }
+                transition={{ duration: 5, ease: "linear", repeat: Infinity }}
+              >
+                {w}
+              </motion.span>
+            ) : (
+              w
+            )}
           </motion.span>
         </span>
       ))}
@@ -218,6 +251,43 @@ function CountUp({ value, reduce }: { value: number; reduce: boolean }) {
     <motion.span ref={ref} className="tabular-nums">
       {text}
     </motion.span>
+  );
+}
+
+/** Soft sweeping light behind the headline (Aceternity "Spotlight" idea). */
+function Spotlight({ reduce }: { reduce: boolean }) {
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute inset-x-0 -top-24 -z-10 flex justify-center"
+    >
+      <motion.div
+        initial={reduce ? false : { opacity: 0, scale: 0.6 }}
+        animate={
+          reduce
+            ? undefined
+            : { opacity: 1, scale: 1, rotate: [-6, 6, -6] }
+        }
+        transition={{
+          opacity: { duration: 1.4 },
+          scale: { duration: 1.4, ease: EASE },
+          rotate: { duration: 12, repeat: Infinity, ease: "easeInOut" },
+        }}
+        className="h-[360px] w-[620px] origin-top rounded-full bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.95),rgba(251,146,60,0.18)_45%,transparent_70%)] blur-2xl"
+      />
+    </div>
+  );
+}
+
+function ScrollBar() {
+  const { scrollYProgress } = useScroll();
+  const scaleX = useSpring(scrollYProgress, { stiffness: 140, damping: 24 });
+  return (
+    <motion.div
+      aria-hidden
+      style={{ scaleX }}
+      className="fixed inset-x-0 top-0 z-[70] h-[3px] origin-left bg-gradient-to-r from-orange-500 via-amber-400 to-orange-500"
+    />
   );
 }
 
@@ -370,22 +440,8 @@ export function TemplateClient() {
   const [selectedTemplate, setSelectedTemplate] = useState<TemplateData | null>(
     null,
   );
-
-  // Cursor-reveal dotted background (same as the pricing section)
-  const sectionRef = useRef<HTMLDivElement>(null);
-  const raf = useRef(0);
-  const onMove = useCallback((e: React.PointerEvent) => {
-    if (e.pointerType === "touch") return;
-    const { clientX: x, clientY: y } = e;
-    cancelAnimationFrame(raf.current);
-    raf.current = requestAnimationFrame(() => {
-      sectionRef.current?.style.setProperty("--mx", `${x}px`);
-      sectionRef.current?.style.setProperty("--my", `${y}px`);
-    });
-  }, []);
-  useEffect(() => () => cancelAnimationFrame(raf.current), []);
-  const mask =
-    "radial-gradient(230px circle at var(--mx,-999px) var(--my,-999px), #000 0%, transparent 100%)";
+  const [zoomTemplate, setZoomTemplate] = useState<TemplateData | null>(null);
+  const [zoomIdx, setZoomIdx] = useState<number | null>(null);
 
   // Press "/" to open search
   useEffect(() => {
@@ -467,10 +523,22 @@ export function TemplateClient() {
           setTotalPages(res.data.data.meta.totalPages || 1);
         } else {
           setError(true);
+          toast.add({
+            title: "Couldn't load templates",
+            description: "Please try again in a moment.",
+            type: "error",
+          });
         }
       } catch (err) {
         console.error(err);
-        if (!cancelled) setError(true);
+        if (!cancelled) {
+          setError(true);
+          toast.add({
+            title: "Couldn't load templates",
+            description: "Check your connection and try again.",
+            type: "error",
+          });
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -502,49 +570,18 @@ export function TemplateClient() {
 
   const closeSearch = useCallback(() => setIsSearchOpen(false), []);
   const hasFilters = !!search || activeCategorySlug !== "all";
+  const zoomImages = zoomTemplate ? imagesOf(zoomTemplate) : [];
 
   return (
-    <div
-      ref={sectionRef}
-      onPointerMove={onMove}
-      className="relative isolate min-h-screen w-full overflow-hidden bg-[#fdeadb] py-16 sm:py-24"
-    >
-      {/* Background: peach gradient, drifting glows, dots that light up under the cursor */}
-      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
-        <div className="absolute inset-0 bg-gradient-to-b from-[#fff4ea] to-[#fbdcc0]" />
-        <motion.div
-          animate={reduce ? undefined : { x: [0, 60, 0], y: [0, 30, 0] }}
-          transition={{ duration: 18, repeat: Infinity, ease: "easeInOut" }}
-          className="absolute -left-32 top-10 h-[420px] w-[420px] rounded-full bg-orange-300/30 blur-[120px]"
-        />
-        <motion.div
-          animate={reduce ? undefined : { x: [0, -50, 0], y: [0, -40, 0] }}
-          transition={{ duration: 22, repeat: Infinity, ease: "easeInOut" }}
-          className="absolute -right-32 bottom-0 h-[420px] w-[420px] rounded-full bg-amber-300/30 blur-[120px]"
-        />
-        <div
-          className="absolute inset-0"
-          style={{
-            backgroundImage:
-              "radial-gradient(circle, rgba(194,65,12,0.2) 1.5px, transparent 1.5px)",
-            backgroundSize: "24px 24px",
-          }}
-        />
-        <div
-          className="absolute inset-0"
-          style={{
-            backgroundImage:
-              "radial-gradient(circle, rgba(234,88,12,0.95) 2px, transparent 2px)",
-            backgroundSize: "24px 24px",
-            maskImage: mask,
-            WebkitMaskImage: mask,
-          }}
-        />
-      </div>
+    <div className="relative isolate min-h-screen w-full overflow-hidden bg-[#fdeadb] py-16 sm:py-24">
+      <ScrollBar />
+      <PageBackdrop reduce={reduce} />
 
       <div className="relative z-10 mx-auto w-full max-w-[90rem] px-4 sm:px-6 lg:px-8">
         {/* Header */}
-        <div className="mx-auto mb-10 max-w-3xl text-center sm:mb-14">
+        <div className="relative mx-auto mb-10 max-w-3xl text-center sm:mb-14">
+          <Spotlight reduce={reduce} />
+
           <motion.span
             initial={
               reduce ? false : { opacity: 0, y: 16, filter: "blur(6px)" }
@@ -553,7 +590,13 @@ export function TemplateClient() {
             transition={{ duration: 0.7, ease: EASE }}
             className="mb-5 inline-flex items-center gap-2 rounded-full border border-orange-200/60 bg-white/70 px-4 py-1.5 text-sm font-semibold text-orange-600 shadow-sm backdrop-blur-md"
           >
-            <LayoutGrid className="h-3.5 w-3.5" />
+            <motion.span
+              animate={reduce ? undefined : { rotate: [0, 90, 0] }}
+              transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
+              className="flex"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+            </motion.span>
             The complete collection
           </motion.span>
 
@@ -578,8 +621,9 @@ export function TemplateClient() {
                   <CountUp value={totalDesigns} reduce={reduce} />
                 </b>{" "}
                 designs across{" "}
-                <b className="text-gray-900">{categories.length}</b> categories.
-                Preview any of them, then buy a single template or pick a plan.
+                <b className="text-gray-900">{categories.length}</b>{" "}
+                {categories.length === 1 ? "category" : "categories"}. Preview
+                any of them, then buy a single template or pick a plan.
               </>
             ) : (
               "Preview any design, then buy a single template or pick a plan."
@@ -589,7 +633,12 @@ export function TemplateClient() {
 
         {/* Category pills */}
         <div className="mb-6 w-full overflow-x-auto pb-3 pt-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <div className="flex w-max min-w-full items-center justify-start gap-2 px-2 sm:justify-center">
+          <motion.div
+            variants={pillsParent}
+            initial={reduce ? "show" : "hidden"}
+            animate="show"
+            className="flex w-max min-w-full items-center justify-start gap-2 px-2 sm:justify-center"
+          >
             {[
               {
                 id: "all",
@@ -604,10 +653,11 @@ export function TemplateClient() {
                 <motion.button
                   key={cat.id}
                   type="button"
+                  variants={pillChild}
                   onClick={() => handleCategoryChange(cat.slug)}
                   aria-pressed={isActive}
-                  whileHover={reduce ? undefined : { y: -2 }}
-                  whileTap={{ scale: 0.96 }}
+                  whileHover={reduce ? undefined : { y: -3, scale: 1.04 }}
+                  whileTap={{ scale: 0.94 }}
                   className={`relative flex items-center rounded-full border px-5 py-2.5 text-sm font-semibold transition-colors ${focusRing} ${
                     isActive
                       ? "border-transparent text-white"
@@ -620,7 +670,7 @@ export function TemplateClient() {
                       className="absolute inset-0 rounded-full bg-gradient-to-r from-orange-500 to-amber-500 shadow-[0_10px_25px_-8px_rgba(249,115,22,0.8)]"
                       transition={{
                         type: "spring",
-                        bounce: 0.2,
+                        bounce: 0.25,
                         duration: 0.6,
                       }}
                     />
@@ -638,53 +688,77 @@ export function TemplateClient() {
                 </motion.button>
               );
             })}
-          </div>
+          </motion.div>
         </div>
 
         {/* Controls. z-20 so the select's dropdown overlays the grid. */}
-        <div className="relative z-20 mb-10 flex flex-col gap-3 rounded-3xl border border-white/70 bg-white/60 p-3 shadow-[0_20px_50px_-30px_rgba(249,115,22,0.5)] backdrop-blur-xl sm:flex-row sm:items-center">
-          <div className="relative flex-1">
-            <button
-              type="button"
-              onClick={() => setIsSearchOpen(true)}
-              className={`flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-left text-sm text-gray-500 transition-all hover:border-orange-300 ${focusRing}`}
-            >
-              <Search className="h-4 w-4 shrink-0 text-orange-500" />
-              <span
-                className={`flex-1 truncate ${search ? "font-medium text-gray-900" : ""}`}
-              >
-                {search ? search : "Search templates…"}
-              </span>
-              {!search && (
-                <kbd className="hidden rounded-md border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-[10px] font-semibold text-gray-400 sm:block">
-                  /
-                </kbd>
-              )}
-            </button>
-            {search && (
+        <motion.div
+          initial={reduce ? false : { opacity: 0, y: 24 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.8, delay: 0.7, ease: EASE }}
+          className="relative z-20 mb-10"
+        >
+          {/* travelling light along the border (masked, so the dropdown is never clipped) */}
+          {!reduce && (
+            <motion.span
+              aria-hidden
+              className="pointer-events-none absolute -inset-px rounded-3xl bg-[linear-gradient(110deg,transparent_25%,#fb923c_42%,#fbbf24_50%,#fb923c_58%,transparent_75%)] bg-[length:250%_100%] p-[1.5px]"
+              style={
+                {
+                  WebkitMask:
+                    "linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)",
+                  WebkitMaskComposite: "xor",
+                  mask: "linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0)",
+                } as React.CSSProperties
+              }
+              animate={{ backgroundPosition: ["200% 0%", "-100% 0%"] }}
+              transition={{ duration: 4.5, ease: "linear", repeat: Infinity }}
+            />
+          )}
+          <div className="relative flex flex-col gap-3 rounded-3xl border border-white/70 bg-white/60 p-3 shadow-[0_20px_50px_-30px_rgba(249,115,22,0.5)] backdrop-blur-xl sm:flex-row sm:items-center">
+            <div className="relative flex-1">
               <button
                 type="button"
-                onClick={clearSearch}
-                aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-gray-100 text-gray-500 hover:bg-orange-100 hover:text-orange-600"
+                onClick={() => setIsSearchOpen(true)}
+                className={`flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-left text-sm text-gray-500 transition-all hover:border-orange-300 hover:shadow-[0_8px_24px_-12px_rgba(249,115,22,0.5)] ${focusRing}`}
               >
-                <X className="h-3.5 w-3.5" />
+                <Search className="h-4 w-4 shrink-0 text-orange-500" />
+                <span
+                  className={`flex-1 truncate ${search ? "font-medium text-gray-900" : ""}`}
+                >
+                  {search ? search : "Search templates…"}
+                </span>
+                {!search && (
+                  <kbd className="hidden rounded-md border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-[10px] font-semibold text-gray-400 sm:block">
+                    /
+                  </kbd>
+                )}
               </button>
-            )}
-          </div>
+              {search && (
+                <button
+                  type="button"
+                  onClick={clearSearch}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-gray-100 text-gray-500 hover:bg-orange-100 hover:text-orange-600"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
 
-          <div className="w-full sm:w-[220px]">
-            <AceternitySelect
-              value={sort}
-              options={SORT_OPTIONS}
-              onChange={(val) => {
-                setSort(val);
-                setPage(1);
-              }}
-              className="w-full"
-            />
+            <div className="w-full sm:w-[220px]">
+              <AceternitySelect
+                value={sort}
+                options={SORT_OPTIONS}
+                onChange={(val) => {
+                  setSort(val);
+                  setPage(1);
+                }}
+                className="w-full"
+              />
+            </div>
           </div>
-        </div>
+        </motion.div>
 
         {/* Grid */}
         {error ? (
@@ -728,9 +802,13 @@ export function TemplateClient() {
           </div>
         ) : templates.length === 0 ? (
           <div className="mx-auto flex h-64 max-w-md flex-col items-center justify-center text-center">
-            <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-50 to-orange-100 text-[#f97316] ring-1 ring-orange-200/60">
+            <motion.span
+              animate={reduce ? undefined : { y: [0, -8, 0] }}
+              transition={{ duration: 3, repeat: Infinity, ease: "easeInOut" }}
+              className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-50 to-orange-100 text-[#f97316] ring-1 ring-orange-200/60"
+            >
               <Search className="h-6 w-6" />
-            </span>
+            </motion.span>
             <h3 className="font-[family-name:var(--font-display)] text-lg font-bold text-gray-900">
               No templates found
             </h3>
@@ -765,6 +843,10 @@ export function TemplateClient() {
                   template={template}
                   priority={idx < 4}
                   onOpen={() => setSelectedTemplate(template)}
+                  onZoom={() => {
+                    setZoomTemplate(template);
+                    setZoomIdx(0);
+                  }}
                   reduce={reduce}
                 />
               ))}
@@ -806,7 +888,7 @@ export function TemplateClient() {
                             className="absolute inset-0 rounded-xl bg-gradient-to-b from-[#fb8a3c] to-[#f97316] shadow-[0_8px_20px_-8px_rgba(249,115,22,0.8)]"
                             transition={{
                               type: "spring",
-                              bounce: 0.2,
+                              bounce: 0.25,
                               duration: 0.5,
                             }}
                           />
@@ -861,10 +943,24 @@ export function TemplateClient() {
                 </span>
               </span>
               <span
-                className={`inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-bold text-white ${primaryBtn}`}
+                className={`relative inline-flex items-center gap-2 overflow-hidden rounded-xl px-5 py-3 text-sm font-bold text-white ${primaryBtn}`}
               >
-                See plans
-                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                {!reduce && (
+                  <motion.span
+                    aria-hidden
+                    className="absolute inset-y-0 w-1/3 -skew-x-12 bg-gradient-to-r from-transparent via-white/40 to-transparent"
+                    initial={{ x: "-150%" }}
+                    animate={{ x: "450%" }}
+                    transition={{
+                      duration: 1.8,
+                      ease: "easeInOut",
+                      repeat: Infinity,
+                      repeatDelay: 2.4,
+                    }}
+                  />
+                )}
+                <span className="relative">See plans</span>
+                <ArrowRight className="relative h-4 w-4 transition-transform group-hover:translate-x-1" />
               </span>
             </Link>
           </motion.div>
@@ -882,6 +978,14 @@ export function TemplateClient() {
         template={selectedTemplate}
         onClose={() => setSelectedTemplate(null)}
       />
+
+      <Lightbox
+        images={zoomImages}
+        index={zoomIdx}
+        onIndex={setZoomIdx}
+        onClose={() => setZoomIdx(null)}
+        title={zoomTemplate?.name ?? ""}
+      />
     </div>
   );
 }
@@ -894,11 +998,13 @@ function TemplateGridCard({
   template,
   priority,
   onOpen,
+  onZoom,
   reduce,
 }: {
   template: TemplateData;
   priority: boolean;
   onOpen: () => void;
+  onZoom: () => void;
   reduce: boolean;
 }) {
   const isPaid = template.price > 0;
@@ -930,14 +1036,12 @@ function TemplateGridCard({
 
         {/* Layer A: flat clipped surface (image, shading, glow) */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-3xl bg-[#f97316] p-1.5 ring-1 ring-orange-300/50">
-          {/* Shining Border Animation */}
           <motion.div
-            animate={{ rotate: 360 }}
+            animate={reduce ? undefined : { rotate: 360 }}
             transition={{ duration: 5, ease: "linear", repeat: Infinity }}
             className="absolute left-1/2 top-1/2 h-[300%] w-[300%] -translate-x-1/2 -translate-y-1/2 bg-[conic-gradient(from_0deg,transparent_0deg,transparent_300deg,rgba(255,255,255,0.8)_330deg,transparent_360deg)]"
           />
 
-          {/* Inner image wrapper (z-10 so it covers the center of the shine) */}
           <div className="relative z-10 h-full w-full overflow-hidden rounded-[1.25rem] bg-orange-100">
             <Image
               src={template.thumbnailUrl || "/video-poster.png"}
@@ -965,7 +1069,6 @@ function TemplateGridCard({
 
         {/* Layer B: content floating at different depths */}
         <div className="relative h-full" style={preserve3d}>
-          {/* Whole-card click target (sits behind the action buttons) */}
           <button
             type="button"
             onClick={onOpen}
@@ -988,6 +1091,19 @@ function TemplateGridCard({
           >
             {priceLabel}
           </span>
+
+          {/* Zoom the image without leaving the grid */}
+          <motion.button
+            type="button"
+            onClick={onZoom}
+            aria-label={`Zoom ${template.name} image`}
+            whileHover={{ scale: 1.15 }}
+            whileTap={{ scale: 0.9 }}
+            className={`absolute right-4 top-12 flex h-8 w-8 items-center justify-center rounded-full bg-white/85 text-gray-900 opacity-0 shadow-lg backdrop-blur-md transition-opacity duration-300 hover:bg-white group-hover:opacity-100 max-lg:opacity-100 ${focusRing}`}
+            style={z(60)}
+          >
+            <ZoomIn className="h-4 w-4" />
+          </motion.button>
 
           {/* Hover hint */}
           <div

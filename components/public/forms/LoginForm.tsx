@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, Suspense, useRef } from "react"; 
+import { useEffect, useState, Suspense, useRef } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createPortal } from "react-dom";
@@ -14,20 +14,19 @@ import {
   useReducedMotion,
   type Variants,
 } from "framer-motion";
-import { 
-  Mail, 
-  Lock, 
-  Eye, 
-  EyeOff, 
-  ArrowRight, 
-  Loader2, 
-  AlertTriangle, 
-  MessageCircle, 
-  X, 
-  ClipboardPaste 
+import {
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  ArrowRight,
+  Loader2,
+  AlertTriangle,
+  MessageCircle,
+  ClipboardPaste,
 } from "lucide-react";
 import { apiClient } from "@/lib/api/api_base";
-import { toast } from "@/components/ui/toast"; 
+import { toast } from "@/components/ui/toast";
 import { CardBackdrop } from "@/components/public/sections/auth/CardBackdrop";
 
 const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#fdeadb]";
@@ -103,7 +102,7 @@ function LoginFormContent({ enterDelay = 0.9 }: { enterDelay?: number }) {
   const [mounted, setMounted] = useState(false);
   const shake = useAnimationControls();
 
-  // 👈 Ref to ensure the toast only fires once
+  // Ref to ensure the prefill toast only fires once
   const hasShownToast = useRef(false);
 
   // 3D Tilt Logic
@@ -128,25 +127,25 @@ function LoginFormContent({ enterDelay = 0.9 }: { enterDelay?: number }) {
 
   useEffect(() => setMounted(true), []);
 
-  // 👈 Autofill from URL params on mount (Fixed for React Strict Mode)
+  // Autofill from URL params on mount (safe for React Strict Mode)
   useEffect(() => {
     const emailParam = searchParams.get("email");
     const passwordParam = searchParams.get("password");
-    
+
     if (emailParam && passwordParam && !hasShownToast.current) {
       hasShownToast.current = true; // Prevent double-firing in dev
-      
+
       setEmail(emailParam);
       setPassword(passwordParam);
-      
-      toast.add({ 
-        title: "Credentials loaded", 
-        description: "Email and password prefilled from registration.", 
-        type: "success" 
+
+      toast.add({
+        title: "Credentials loaded",
+        description: "Email and password prefilled from registration.",
+        type: "success",
       });
 
       // Clean the URL so refreshing doesn't trigger it again
-      window.history.replaceState({}, '', '/login');
+      window.history.replaceState({}, "", "/login");
     }
   }, [searchParams]);
 
@@ -156,20 +155,20 @@ function LoginFormContent({ enterDelay = 0.9 }: { enterDelay?: number }) {
     return () => clearTimeout(id);
   }, [enterDelay]);
 
+  // `error` only drives the card shake now. The message itself is shown by the toast.
   useEffect(() => {
     if (!error) return;
     shake.start({ x: [0, -10, 10, -7, 7, -3, 0], transition: { duration: 0.5 } });
-    const id = setTimeout(() => setError(""), 7000);
-    return () => clearTimeout(id);
+    setError(""); // reset so the same message can shake again
   }, [error, shake]);
 
-  // 👈 Paste from clipboard handler
+  // Paste from clipboard handler
   const handlePasteCredentials = async () => {
     try {
       const text = await navigator.clipboard.readText();
       const emailMatch = text.match(/Email:\s*([^\n]+)/);
       const passMatch = text.match(/Password:\s*([^\n]+)/);
-      
+
       if (emailMatch && passMatch) {
         setEmail(emailMatch[1].trim());
         setPassword(passMatch[1].trim());
@@ -198,7 +197,7 @@ function LoginFormContent({ enterDelay = 0.9 }: { enterDelay?: number }) {
       }
     } catch (err: any) {
       const msg = err.response?.data?.message || "Invalid email or password.";
-      setError(msg);
+      setError(msg); // triggers the shake
       toast.add({ title: "Login Failed", description: msg, type: "error" });
     } finally {
       setIsLoading(false);
@@ -240,7 +239,7 @@ function LoginFormContent({ enterDelay = 0.9 }: { enterDelay?: number }) {
             </motion.div>
 
             <motion.form variants={staggerV} onSubmit={handleSubmit} className="space-y-4">
-              
+
               {/* Paste Button Row */}
               <motion.div variants={itemV} className="flex justify-end">
                 <button
@@ -313,7 +312,7 @@ function LoginFormContent({ enterDelay = 0.9 }: { enterDelay?: number }) {
             </motion.form>
 
             <motion.p variants={itemV} className="mt-6 text-center text-sm font-medium text-gray-700">
-              Don't have an account?{" "}
+              Don&apos;t have an account?{" "}
               <Link href="/register" className="font-bold text-orange-600 hover:underline">
                 Create one
               </Link>
@@ -324,61 +323,38 @@ function LoginFormContent({ enterDelay = 0.9 }: { enterDelay?: number }) {
 
       {mounted &&
         createPortal(
-          <>
-            <div className="pointer-events-none fixed inset-x-4 top-4 z-[10000] flex justify-center">
-              <AnimatePresence>
-                {error && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -16, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -10, scale: 0.97 }}
-                    className="pointer-events-auto flex max-w-md items-start gap-3 rounded-2xl border border-red-200 bg-white/95 p-3.5 pr-3 shadow-lg backdrop-blur-xl"
-                  >
-                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-red-100 text-red-600">
-                      <AlertTriangle className="h-3.5 w-3.5" />
-                    </span>
-                    <p className="text-sm font-bold leading-snug text-red-700">{error}</p>
-                    <button onClick={() => setError("")} className="rounded-md p-1 text-red-400 hover:text-red-700">
-                      <X className="h-4 w-4" />
-                    </button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-
-            <AnimatePresence>
-              {showLostPass && (
+          <AnimatePresence>
+            {showLostPass && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-md"
+              >
                 <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-md"
+                  initial={{ scale: 0.88, y: 30, rotateX: 12 }}
+                  animate={{ scale: 1, y: 0, rotateX: 0 }}
+                  className="w-full max-w-md rounded-3xl border border-orange-200 bg-[#fdeadb] p-8 shadow-2xl"
                 >
-                  <motion.div
-                    initial={{ scale: 0.88, y: 30, rotateX: 12 }}
-                    animate={{ scale: 1, y: 0, rotateX: 0 }}
-                    className="w-full max-w-md rounded-3xl border border-orange-200 bg-[#fdeadb] p-8 shadow-2xl"
-                  >
-                    <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-red-100 text-red-600">
-                      <AlertTriangle className="h-6 w-6" />
-                    </div>
-                    <h3 className="mb-2 font-[family-name:var(--font-display)] text-2xl font-bold text-gray-900">Zero Recovery Policy</h3>
-                    <p className="mb-6 text-sm leading-relaxed text-gray-700 font-medium">
-                      For your security, we do not store plain-text passwords. There is no automated email reset. If you have lost your password, you must contact our support team to manually verify your identity.
-                    </p>
-                    <div className="flex flex-col gap-3">
-                      <a href="https://wa.me/YOUR_WHATSAPP_NUMBER" target="_blank" rel="noreferrer" className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] py-3 font-bold text-white hover:bg-[#20ba5a]">
-                        <MessageCircle className="h-5 w-5" /> Contact Support on WhatsApp
-                      </a>
-                      <button onClick={() => setShowLostPass(false)} className="flex w-full items-center justify-center gap-2 rounded-xl bg-white/60 py-3 font-bold text-gray-700 hover:bg-white">
-                        Close
-                      </button>
-                    </div>
-                  </motion.div>
+                  <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-red-100 text-red-600">
+                    <AlertTriangle className="h-6 w-6" />
+                  </div>
+                  <h3 className="mb-2 font-[family-name:var(--font-display)] text-2xl font-bold text-gray-900">Zero Recovery Policy</h3>
+                  <p className="mb-6 text-sm leading-relaxed text-gray-700 font-medium">
+                    For your security, we do not store plain-text passwords. There is no automated email reset. If you have lost your password, you must contact our support team to manually verify your identity.
+                  </p>
+                  <div className="flex flex-col gap-3">
+                    <a href="https://wa.me/YOUR_WHATSAPP_NUMBER" target="_blank" rel="noreferrer" className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] py-3 font-bold text-white hover:bg-[#20ba5a]">
+                      <MessageCircle className="h-5 w-5" /> Contact Support on WhatsApp
+                    </a>
+                    <button onClick={() => setShowLostPass(false)} className="flex w-full items-center justify-center gap-2 rounded-xl bg-white/60 py-3 font-bold text-gray-700 hover:bg-white">
+                      Close
+                    </button>
+                  </div>
                 </motion.div>
-              )}
-            </AnimatePresence>
-          </>,
+              </motion.div>
+            )}
+          </AnimatePresence>,
           document.body
         )}
     </>

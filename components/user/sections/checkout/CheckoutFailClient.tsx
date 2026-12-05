@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useCallback, useEffect, useState } from "react";
+import { useRef, useCallback, useEffect } from "react";
 import Link from "next/link";
 import {
   motion,
@@ -11,11 +11,23 @@ import {
   useMotionTemplate,
   type Variants,
 } from "framer-motion";
-import { RefreshCw, Copy, Check, ShieldAlert, ArrowLeft } from "lucide-react";
+import {
+  RefreshCw,
+  Copy,
+  ShieldAlert,
+  ArrowLeft,
+  Wallet,
+  Smartphone,
+  LifeBuoy,
+} from "lucide-react";
+import { toast } from "@/components/ui/toast";
+import { PageBackdrop } from "@/components/public/effects/PageBackdrop";
+
+const EASE = [0.16, 1, 0.3, 1] as const;
 
 const list: Variants = {
   hidden: {},
-  show: { transition: { staggerChildren: 0.1, delayChildren: 0.35 } },
+  show: { transition: { staggerChildren: 0.09, delayChildren: 0.35 } },
 };
 const rise: Variants = {
   hidden: { opacity: 0, y: 22, filter: "blur(6px)" },
@@ -23,23 +35,27 @@ const rise: Variants = {
     opacity: 1,
     y: 0,
     filter: "blur(0px)",
-    transition: { duration: 0.7, ease: [0.16, 1, 0.3, 1] },
+    transition: { duration: 0.7, ease: EASE },
   },
 };
 
+const TIPS = [
+  { icon: Wallet, text: "Check your wallet or card balance" },
+  { icon: Smartphone, text: "Approve the prompt on your phone quickly" },
+  { icon: LifeBuoy, text: "Still failing? Send us the reference below" },
+];
+
 export function CheckoutFailClient({ orderId }: { orderId: string }) {
   const reduce = useReducedMotion() ?? false;
-  const sectionRef = useRef<HTMLDivElement>(null);
   const raf = useRef(0);
-  const [copied, setCopied] = useState(false);
 
   // gentle 3D tilt
   const tiltX = useMotionValue(0);
   const tiltY = useMotionValue(0);
   const sx = useSpring(tiltX, { stiffness: 110, damping: 16, mass: 0.6 });
   const sy = useSpring(tiltY, { stiffness: 110, damping: 16, mass: 0.6 });
-  const rotateY = useTransform(sx, [-0.5, 0.5], [-4, 4]);
-  const rotateX = useTransform(sy, [-0.5, 0.5], [3, -3]);
+  const rotateY = useTransform(sx, [-0.5, 0.5], [-5, 5]);
+  const rotateX = useTransform(sy, [-0.5, 0.5], [4, -4]);
   const glareX = useTransform(sx, [-0.5, 0.5], [0, 100]);
   const glareY = useTransform(sy, [-0.5, 0.5], [0, 100]);
   const glare = useMotionTemplate`radial-gradient(360px circle at ${glareX}% ${glareY}%, rgba(255,255,255,0.7), transparent 65%)`;
@@ -48,16 +64,12 @@ export function CheckoutFailClient({ orderId }: { orderId: string }) {
 
   const onMove = useCallback(
     (e: React.PointerEvent) => {
-      if (e.pointerType === "touch") return;
+      if (e.pointerType === "touch" || reduce) return;
       const { clientX: x, clientY: y } = e;
       cancelAnimationFrame(raf.current);
       raf.current = requestAnimationFrame(() => {
-        sectionRef.current?.style.setProperty("--mx", `${x}px`);
-        sectionRef.current?.style.setProperty("--my", `${y}px`);
-        if (!reduce) {
-          tiltX.set(x / window.innerWidth - 0.5);
-          tiltY.set(y / window.innerHeight - 0.5);
-        }
+        tiltX.set(x / window.innerWidth - 0.5);
+        tiltY.set(y / window.innerHeight - 0.5);
       });
     },
     [reduce, tiltX, tiltY]
@@ -68,16 +80,20 @@ export function CheckoutFailClient({ orderId }: { orderId: string }) {
   }, [tiltX, tiltY]);
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
 
-  const mask =
-    "radial-gradient(260px circle at var(--mx,-999px) var(--my,-999px), #000 0%, transparent 100%)";
-
   const copyId = async () => {
     try {
       await navigator.clipboard.writeText(orderId);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      toast.add({
+        title: "Reference copied",
+        description: "Share it with support if the problem continues.",
+        type: "success",
+      });
     } catch {
-      /* clipboard unavailable */
+      toast.add({
+        title: "Couldn't copy the reference",
+        description: "Select the text and copy it manually.",
+        type: "error",
+      });
     }
   };
 
@@ -85,35 +101,23 @@ export function CheckoutFailClient({ orderId }: { orderId: string }) {
 
   return (
     <div
-      ref={sectionRef}
       onPointerMove={onMove}
       onPointerLeave={onLeave}
       className="relative isolate flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#fdeadb] px-4 py-12 font-[family-name:var(--font-body)]"
     >
       {/* ================= BACKGROUND ================= */}
+      <PageBackdrop reduce={reduce} />
       <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
-        <div className="absolute inset-0 bg-gradient-to-b from-[#fff4ea] via-[#fde3cc] to-[#fbc9a0]" />
-
         <motion.div style={{ x: bgX, y: bgY }} className="absolute inset-0">
-          <motion.div
-            animate={reduce ? undefined : { x: [0, 80, 0], y: [0, 40, 0], scale: [1, 1.15, 1] }}
-            transition={{ duration: 18, repeat: Infinity, ease: "easeInOut" }}
-            className="absolute -left-32 top-0 h-[460px] w-[460px] rounded-full bg-orange-400/35 blur-[120px]"
-          />
-          <motion.div
-            animate={reduce ? undefined : { x: [0, -70, 0], y: [0, -50, 0], scale: [1, 1.2, 1] }}
-            transition={{ duration: 22, repeat: Infinity, ease: "easeInOut" }}
-            className="absolute -right-32 bottom-0 h-[480px] w-[480px] rounded-full bg-amber-400/35 blur-[120px]"
-          />
           {/* red glow = "problem" tint, slow breathing */}
           <motion.div
-            animate={reduce ? undefined : { scale: [1, 1.15, 1], opacity: [0.45, 0.75, 0.45] }}
+            animate={reduce ? undefined : { scale: [1, 1.15, 1], opacity: [0.45, 0.8, 0.45] }}
             transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
-            className="absolute left-1/2 top-1/3 h-[380px] w-[380px] -translate-x-1/2 rounded-full bg-red-300/30 blur-[110px]"
+            className="absolute left-1/2 top-1/3 h-[420px] w-[420px] -translate-x-1/2 rounded-full bg-red-300/35 blur-[110px]"
           />
         </motion.div>
 
-        {/* 3D grid floor (slower, calmer) */}
+        {/* 3D grid floor */}
         <div
           className="absolute inset-x-0 bottom-0 h-[55%] overflow-hidden"
           style={{
@@ -134,24 +138,6 @@ export function CheckoutFailClient({ orderId }: { orderId: string }) {
             transition={{ duration: 5, repeat: Infinity, ease: "linear" }}
           />
         </div>
-
-        {/* dot grid + cursor reveal */}
-        <div
-          className="absolute inset-0"
-          style={{
-            backgroundImage: "radial-gradient(circle, rgba(194,65,12,0.18) 1.5px, transparent 1.5px)",
-            backgroundSize: "24px 24px",
-          }}
-        />
-        <div
-          className="absolute inset-0"
-          style={{
-            backgroundImage: "radial-gradient(circle, rgba(234,88,12,0.95) 2px, transparent 2px)",
-            backgroundSize: "24px 24px",
-            maskImage: mask,
-            WebkitMaskImage: mask,
-          }}
-        />
 
         {/* floating glass cubes */}
         {!reduce &&
@@ -187,13 +173,6 @@ export function CheckoutFailClient({ orderId }: { orderId: string }) {
             </motion.div>
           ))}
 
-        <div
-          className="absolute inset-0 opacity-[0.06] mix-blend-multiply"
-          style={{
-            backgroundImage:
-              "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E\")",
-          }}
-        />
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(154,52,18,0.18)_100%)]" />
       </div>
 
@@ -207,14 +186,14 @@ export function CheckoutFailClient({ orderId }: { orderId: string }) {
         <motion.div
           initial={{ opacity: 0, y: 50, rotateX: 16, scale: 0.94 }}
           animate={{ opacity: 1, y: 0, rotateX: 0, scale: 1 }}
-          transition={{ duration: 1, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 1, ease: EASE }}
         >
           <motion.div
             variants={list}
             initial="hidden"
             animate="show"
             style={{ rotateX, rotateY, transformStyle: "preserve-3d" }}
-            className="relative rounded-[2rem] p-10 text-center"
+            className="relative rounded-[2rem] p-8 text-center sm:p-10"
           >
             {/* glass layer with red→orange edge */}
             <div
@@ -254,7 +233,6 @@ export function CheckoutFailClient({ orderId }: { orderId: string }) {
                   />
                 ))}
 
-              {/* drops in, then shakes once */}
               <motion.div
                 initial={{ scale: 0, rotate: 60 }}
                 animate={{ scale: 1, rotate: 0 }}
@@ -291,28 +269,48 @@ export function CheckoutFailClient({ orderId }: { orderId: string }) {
               Payment failed
             </motion.h1>
 
-            <motion.p variants={rise} className="relative mx-auto mb-6 max-w-xs text-sm font-medium text-gray-600">
+            <motion.p variants={rise} className="relative mx-auto mb-5 max-w-xs text-sm font-medium text-gray-600">
               Your payment wasn&apos;t completed or was cancelled. No money was deducted, so you can try again.
             </motion.p>
+
+            {/* quick fixes */}
+            <motion.ul variants={list} className="relative mb-6 space-y-2 text-left">
+              {TIPS.map(({ icon: Icon, text }) => (
+                <motion.li
+                  key={text}
+                  variants={{
+                    hidden: { opacity: 0, x: -16 },
+                    show: { opacity: 1, x: 0, transition: { type: "spring", stiffness: 170, damping: 18 } },
+                  }}
+                  whileHover={reduce ? undefined : { x: 4 }}
+                  className="flex items-center gap-3 rounded-xl border border-red-100 bg-white/70 px-3.5 py-2.5 text-xs font-semibold text-gray-700"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-500">
+                    <Icon className="h-3.5 w-3.5" />
+                  </span>
+                  {text}
+                </motion.li>
+              ))}
+            </motion.ul>
 
             {orderId && (
               <motion.div
                 variants={rise}
-                className="relative mb-8 flex items-center justify-between gap-3 rounded-2xl border border-dashed border-red-200 bg-white/70 px-4 py-3 text-left"
+                className="relative mb-7 flex items-center justify-between gap-3 rounded-2xl border border-dashed border-red-200 bg-white/70 px-4 py-3 text-left"
               >
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-gray-500">Reference</p>
                   <p className="truncate font-mono text-sm font-bold text-gray-900">{shortId}</p>
                 </div>
-                <button
+                <motion.button
                   type="button"
                   onClick={copyId}
+                  whileTap={{ scale: 0.92 }}
                   aria-label="Copy reference"
                   className="flex shrink-0 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-bold text-red-600 transition-colors hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
                 >
-                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copied ? "Copied" : "Copy"}
-                </button>
+                  <Copy className="h-3.5 w-3.5" /> Copy
+                </motion.button>
               </motion.div>
             )}
 

@@ -2,28 +2,37 @@
 
 /**
  * npm i three gsap && npm i -D @types/three
- * (framer-motion is no longer needed in this file)
  *
- * Same palette, same emerald check badge, same card.
- * Three.js: floating orange / amber / emerald crystals behind the card, and a
- * 3D confetti burst + shock rings in front of it when the badge lands.
- * GSAP: one orchestrated entrance timeline.
+ * Same Three.js crystals + confetti and GSAP timeline as before, plus:
+ *  - shrinking dot-field backdrop (shared with the other pages)
+ *  - click the check badge to replay the confetti burst
+ *  - "what happens next" row
+ *  - shared toast instead of an inline "Copied" label
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { gsap } from "gsap";
-import { ArrowRight, Copy, Check, ShieldCheck, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  Copy,
+  ShieldCheck,
+  Sparkles,
+  LayoutDashboard,
+  PenLine,
+  Share2,
+} from "lucide-react";
+import { toast } from "@/components/ui/toast";
+import { PageBackdrop } from "@/components/public/effects/PageBackdrop";
 
-const COLORS = [
-  "#f97316",
-  "#fb923c",
-  "#fbbf24",
-  "#10b981",
-  "#34d399",
-  "#ffffff",
+const COLORS = ["#f97316", "#fb923c", "#fbbf24", "#10b981", "#34d399", "#ffffff"];
+
+const NEXT = [
+  { icon: LayoutDashboard, title: "Open dashboard" },
+  { icon: PenLine, title: "Add your details" },
+  { icon: Share2, title: "Share the link" },
 ];
 
 function makeStage(canvas: HTMLCanvasElement) {
@@ -62,21 +71,15 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const bgCanvas = useRef<HTMLCanvasElement>(null);
   const fxCanvas = useRef<HTMLCanvasElement>(null);
-  const [copied, setCopied] = useState(false);
+  const burstRef = useRef<(() => void) | null>(null);
 
-  const mask =
-    "radial-gradient(260px circle at var(--mx,-999px) var(--my,-999px), #000 0%, transparent 100%)";
   const shortId =
-    orderId.length > 18
-      ? `${orderId.slice(0, 8)}…${orderId.slice(-6)}`
-      : orderId;
+    orderId.length > 18 ? `${orderId.slice(0, 8)}…${orderId.slice(-6)}` : orderId;
 
   useEffect(() => {
     const root = rootRef.current!;
     const q = <T extends Element>(s: string) => root.querySelector<T>(s)!;
-    const reduce = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     const bg = makeStage(bgCanvas.current!);
     const fx = makeStage(fxCanvas.current!);
@@ -116,18 +119,14 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
       const m = new THREE.Mesh(geos[i % 3], mat);
       const s = 18 + seeded(i + 3) * 42;
       m.scale.setScalar(s);
-      const side = i % 2 ? 1 : -1; // keep them toward the edges, away from the card
+      const side = i % 2 ? 1 : -1;
       m.userData = {
         bx: side * (0.3 + seeded(i + 9) * 0.2),
         by: (seeded(i + 21) - 0.5) * 0.9,
         depth: 0.3 + seeded(i + 5),
         sp: 0.2 + seeded(i + 11) * 0.5,
         ph: seeded(i + 1) * 6.28,
-        rs: new THREE.Vector3(
-          seeded(i + 2),
-          seeded(i + 4),
-          seeded(i + 6),
-        ).multiplyScalar(0.6),
+        rs: new THREE.Vector3(seeded(i + 2), seeded(i + 4), seeded(i + 6)).multiplyScalar(0.6),
         s,
       };
       crystals.add(m);
@@ -168,8 +167,10 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
     });
 
     let t0 = -1;
-    let origin = new THREE.Vector3();
+    let seed = 0; // changes every replay so each burst looks different
+    const origin = new THREE.Vector3();
     const burst = () => {
+      seed += 17;
       const r = q<HTMLElement>("[data-badge]").getBoundingClientRect();
       const rr = root.getBoundingClientRect();
       origin.set(
@@ -179,16 +180,12 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
       );
       t0 = 0;
       for (let i = 0; i < N; i++) {
-        const a = (i / N) * Math.PI * 2 + seeded(i) * 0.4;
-        const sp = 260 + seeded(i + 40) * 560;
+        const a = (i / N) * Math.PI * 2 + seeded(i + seed) * 0.4;
+        const sp = 260 + seeded(i + 40 + seed) * 560;
         P[i].copy(origin);
-        V[i].set(
-          Math.cos(a) * sp,
-          Math.sin(a) * sp + 320,
-          (seeded(i + 7) - 0.5) * 300,
-        );
-        R[i].set(seeded(i + 1) * 12, seeded(i + 2) * 12, seeded(i + 3) * 12);
-        S[i] = 7 + seeded(i + 9) * 9;
+        V[i].set(Math.cos(a) * sp, Math.sin(a) * sp + 320, (seeded(i + 7 + seed) - 0.5) * 300);
+        R[i].set(seeded(i + 1 + seed) * 12, seeded(i + 2 + seed) * 12, seeded(i + 3 + seed) * 12);
+        S[i] = 7 + seeded(i + 9 + seed) * 9;
       }
       rings.forEach((m, k) => {
         m.position.copy(origin);
@@ -204,33 +201,20 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
         );
       });
     };
+    burstRef.current = reduce ? null : burst;
 
-    /* ---------- pointer (cursor reveal, card tilt, crystal parallax) ---------- */
+    /* ---------- pointer (card tilt, crystal parallax) ---------- */
     const par = { x: 0, y: 0 };
     const tiltEl = q<HTMLElement>("[data-tilt]");
-    const rotY = gsap.quickTo(tiltEl, "rotationY", {
-      duration: 0.8,
-      ease: "power3.out",
-    });
-    const rotX = gsap.quickTo(tiltEl, "rotationX", {
-      duration: 0.8,
-      ease: "power3.out",
-    });
-    const glX = gsap.quickTo(tiltEl, "--gx", {
-      duration: 0.6,
-      ease: "power3.out",
-    });
-    const glY = gsap.quickTo(tiltEl, "--gy", {
-      duration: 0.6,
-      ease: "power3.out",
-    });
+    const rotY = gsap.quickTo(tiltEl, "rotationY", { duration: 0.8, ease: "power3.out" });
+    const rotX = gsap.quickTo(tiltEl, "rotationX", { duration: 0.8, ease: "power3.out" });
+    const glX = gsap.quickTo(tiltEl, "--gx", { duration: 0.6, ease: "power3.out" });
+    const glY = gsap.quickTo(tiltEl, "--gy", { duration: 0.6, ease: "power3.out" });
     let pr = 0;
     const onMove = (e: PointerEvent) => {
       if (e.pointerType === "touch") return;
       cancelAnimationFrame(pr);
       pr = requestAnimationFrame(() => {
-        root.style.setProperty("--mx", `${e.clientX}px`);
-        root.style.setProperty("--my", `${e.clientY}px`);
         const nx = e.clientX / window.innerWidth - 0.5;
         const ny = e.clientY / window.innerHeight - 0.5;
         par.x = nx;
@@ -263,9 +247,7 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
         const u = m.userData;
         m.position.set(
           u.bx * W - par.x * 50 * u.depth,
-          u.by * H +
-            Math.sin(t * u.sp + u.ph) * 26 * u.depth -
-            par.y * 40 * u.depth,
+          u.by * H + Math.sin(t * u.sp + u.ph) * 26 * u.depth - par.y * 40 * u.depth,
           -100 * u.depth,
         );
         m.rotation.x += u.rs.x * dt;
@@ -307,31 +289,13 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
       }
 
       gsap.set("[data-rise]", { autoAlpha: 0, y: 22, filter: "blur(6px)" });
+      gsap.set("[data-step]", { autoAlpha: 0, y: 18, scale: 0.9 });
       gsap.set("[data-card]", { autoAlpha: 0 });
       gsap.set(path, { strokeDasharray: 1, strokeDashoffset: 1 });
       gsap.set("[data-badge]", { scale: 0, rotation: -90 });
-      gsap.set("[data-crystals]", { autoAlpha: 0 });
       crystals.scale.setScalar(0.001);
 
       // ambient loops
-      gsap.to("[data-blob='a']", {
-        x: 80,
-        y: 40,
-        scale: 1.15,
-        duration: 9,
-        repeat: -1,
-        yoyo: true,
-        ease: "sine.inOut",
-      });
-      gsap.to("[data-blob='b']", {
-        x: -70,
-        y: -50,
-        scale: 1.2,
-        duration: 11,
-        repeat: -1,
-        yoyo: true,
-        ease: "sine.inOut",
-      });
       gsap.to("[data-blob='c']", {
         scale: 1.2,
         opacity: 0.8,
@@ -346,12 +310,7 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
         repeat: -1,
         ease: "none",
       });
-      gsap.to("[data-edge]", {
-        rotation: 360,
-        duration: 7,
-        repeat: -1,
-        ease: "none",
-      });
+      gsap.to("[data-edge]", { rotation: 360, duration: 7, repeat: -1, ease: "none" });
       gsap.to("[data-shimmer]", {
         x: "450%",
         duration: 2.2,
@@ -361,40 +320,15 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
       });
 
       const tl = gsap.timeline();
-      tl.to(
-        crystals.scale,
-        { x: 1, y: 1, z: 1, duration: 2.2, ease: "expo.out" },
-        0,
-      )
+      tl.to(crystals.scale, { x: 1, y: 1, z: 1, duration: 2.2, ease: "expo.out" }, 0)
         .fromTo(
           "[data-card]",
-          {
-            autoAlpha: 0,
-            y: 60,
-            rotationX: 18,
-            scale: 0.94,
-            transformPerspective: 1400,
-          },
-          {
-            autoAlpha: 1,
-            y: 0,
-            rotationX: 0,
-            scale: 1,
-            duration: 1.1,
-            ease: "expo.out",
-          },
+          { autoAlpha: 0, y: 60, rotationX: 18, scale: 0.94, transformPerspective: 1400 },
+          { autoAlpha: 1, y: 0, rotationX: 0, scale: 1, duration: 1.1, ease: "expo.out" },
           0.1,
         )
-        .to(
-          "[data-badge]",
-          { scale: 1, rotation: 0, duration: 0.9, ease: "back.out(1.9)" },
-          0.45,
-        )
-        .to(
-          path,
-          { strokeDashoffset: 0, duration: 0.55, ease: "power2.out" },
-          1.0,
-        )
+        .to("[data-badge]", { scale: 1, rotation: 0, duration: 0.9, ease: "back.out(1.9)" }, 0.45)
+        .to(path, { strokeDashoffset: 0, duration: 0.55, ease: "power2.out" }, 1.0)
         .call(burst, [], 1.05)
         .fromTo(
           "[data-badge]",
@@ -414,23 +348,29 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
           },
           0.8,
         )
+        .to(
+          "[data-step]",
+          {
+            autoAlpha: 1,
+            y: 0,
+            scale: 1,
+            duration: 0.7,
+            stagger: 0.12,
+            ease: "back.out(1.6)",
+          },
+          1.7,
+        )
         .add(() => {
           gsap.fromTo(
             "[data-ring]",
             { scale: 0.8, opacity: 0.7 },
-            {
-              scale: 1.9,
-              opacity: 0,
-              duration: 2.4,
-              repeat: -1,
-              stagger: 1.2,
-              ease: "power1.out",
-            },
+            { scale: 1.9, opacity: 0, duration: 2.4, repeat: -1, stagger: 1.2, ease: "power1.out" },
           );
         }, 1.6);
     }, root);
 
     return () => {
+      burstRef.current = null;
       cancelAnimationFrame(raf);
       cancelAnimationFrame(pr);
       window.removeEventListener("resize", resize);
@@ -450,10 +390,17 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
   const copyId = async () => {
     try {
       await navigator.clipboard.writeText(orderId);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      toast.add({
+        title: "Order ID copied",
+        description: "Keep it handy in case you need support.",
+        type: "success",
+      });
     } catch {
-      /* clipboard unavailable */
+      toast.add({
+        title: "Couldn't copy the order ID",
+        description: "Select the text and copy it manually.",
+        type: "error",
+      });
     }
   };
 
@@ -463,16 +410,8 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
       className="relative isolate flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#fdeadb] px-4 py-12 font-[family-name:var(--font-body)]"
     >
       {/* ================= BACKGROUND ================= */}
+      <PageBackdrop reduce={false} />
       <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
-        <div className="absolute inset-0 bg-gradient-to-b from-[#fff4ea] via-[#fde3cc] to-[#fbc9a0]" />
-        <div
-          data-blob="a"
-          className="absolute -left-32 top-0 h-[460px] w-[460px] rounded-full bg-orange-400/35 blur-[120px]"
-        />
-        <div
-          data-blob="b"
-          className="absolute -right-32 bottom-0 h-[480px] w-[480px] rounded-full bg-amber-400/35 blur-[120px]"
-        />
         <div
           data-blob="c"
           className="absolute left-1/2 top-1/3 h-[380px] w-[380px] -translate-x-1/2 rounded-full bg-emerald-300/30 opacity-50 blur-[110px]"
@@ -484,8 +423,7 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
           style={{
             perspective: "500px",
             maskImage: "linear-gradient(to top, #000 10%, transparent 95%)",
-            WebkitMaskImage:
-              "linear-gradient(to top, #000 10%, transparent 95%)",
+            WebkitMaskImage: "linear-gradient(to top, #000 10%, transparent 95%)",
           }}
         >
           <div
@@ -500,48 +438,14 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
           />
         </div>
 
-        {/* dot grid + cursor reveal */}
-        <div
-          className="absolute inset-0"
-          style={{
-            backgroundImage:
-              "radial-gradient(circle, rgba(194,65,12,0.18) 1.5px, transparent 1.5px)",
-            backgroundSize: "24px 24px",
-          }}
-        />
-        <div
-          className="absolute inset-0"
-          style={{
-            backgroundImage:
-              "radial-gradient(circle, rgba(234,88,12,0.95) 2px, transparent 2px)",
-            backgroundSize: "24px 24px",
-            maskImage: mask,
-            WebkitMaskImage: mask,
-          }}
-        />
-
         {/* Three.js: floating crystals */}
-        <canvas
-          ref={bgCanvas}
-          data-crystals
-          className="absolute inset-0 h-full w-full"
-        />
+        <canvas ref={bgCanvas} className="absolute inset-0 h-full w-full" />
 
-        <div
-          className="absolute inset-0 opacity-[0.06] mix-blend-multiply"
-          style={{
-            backgroundImage:
-              "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E\")",
-          }}
-        />
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(154,52,18,0.18)_100%)]" />
       </div>
 
       {/* ================= CARD ================= */}
-      <div
-        className="relative z-10 w-full max-w-md"
-        style={{ perspective: 1400 }}
-      >
+      <div className="relative z-10 w-full max-w-md" style={{ perspective: 1400 }}>
         <div
           aria-hidden
           className="pointer-events-none absolute inset-x-8 -bottom-10 h-14 rounded-[50%] bg-emerald-900/20 blur-2xl"
@@ -556,7 +460,7 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
               ["--gx" as string]: 50,
               ["--gy" as string]: 50,
             }}
-            className="relative rounded-[2rem] p-10 text-center"
+            className="relative rounded-[2rem] p-8 text-center sm:p-10"
           >
             {/* glass layer with emerald→orange edge */}
             <div
@@ -581,7 +485,7 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
               />
             </div>
 
-            {/* success badge (unchanged icon) */}
+            {/* success badge: click it to replay the confetti */}
             <div
               data-rise
               className="relative mx-auto mb-7 flex h-28 w-28 items-center justify-center"
@@ -594,9 +498,12 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
                   className="pointer-events-none absolute inset-0 rounded-full border-2 border-emerald-400/60 opacity-0"
                 />
               ))}
-              <div
+              <button
+                type="button"
                 data-badge
-                className="relative flex h-24 w-24 items-center justify-center rounded-full bg-gradient-to-br from-emerald-300 to-emerald-600 shadow-[0_20px_40px_-10px_rgba(16,185,129,0.8),inset_0_2px_4px_rgba(255,255,255,0.6)]"
+                onClick={() => burstRef.current?.()}
+                aria-label="Replay celebration"
+                className="relative flex h-24 w-24 cursor-pointer items-center justify-center rounded-full bg-gradient-to-br from-emerald-300 to-emerald-600 shadow-[0_20px_40px_-10px_rgba(16,185,129,0.8),inset_0_2px_4px_rgba(255,255,255,0.6)] transition-transform active:scale-90 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300"
               >
                 <svg viewBox="0 0 52 52" className="h-12 w-12" fill="none">
                   <path
@@ -609,7 +516,7 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
                     strokeLinejoin="round"
                   />
                 </svg>
-              </div>
+              </button>
             </div>
 
             <span
@@ -632,38 +539,46 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
               data-rise
               className="relative mx-auto mb-6 max-w-xs text-sm font-medium text-gray-600"
             >
-              We verified your payment. Your template or plan is unlocked and
-              ready to use.
+              We verified your payment. Your template or plan is unlocked and ready to use.
             </p>
 
             {orderId && (
               <div
                 data-rise
-                className="relative mb-8 flex items-center justify-between gap-3 rounded-2xl border border-dashed border-orange-200 bg-white/70 px-4 py-3 text-left"
+                className="relative mb-5 flex items-center justify-between gap-3 rounded-2xl border border-dashed border-orange-200 bg-white/70 px-4 py-3 text-left"
               >
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-gray-500">
-                    Order ID
-                  </p>
-                  <p className="truncate font-mono text-sm font-bold text-gray-900">
-                    {shortId}
-                  </p>
+                  <p className="text-xs font-semibold text-gray-500">Order ID</p>
+                  <p className="truncate font-mono text-sm font-bold text-gray-900">{shortId}</p>
                 </div>
                 <button
                   type="button"
                   onClick={copyId}
                   aria-label="Copy order ID"
-                  className="flex shrink-0 items-center gap-1.5 rounded-lg border border-orange-200 bg-white px-3 py-1.5 text-xs font-bold text-orange-600 transition-colors hover:bg-orange-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-300"
+                  className="flex shrink-0 items-center gap-1.5 rounded-lg border border-orange-200 bg-white px-3 py-1.5 text-xs font-bold text-orange-600 transition-all hover:bg-orange-50 active:scale-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-300"
                 >
-                  {copied ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-500" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  {copied ? "Copied" : "Copy"}
+                  <Copy className="h-3.5 w-3.5" /> Copy
                 </button>
               </div>
             )}
+
+            {/* what happens next */}
+            <ol className="relative mb-6 grid grid-cols-3 gap-2" aria-label="What happens next">
+              {NEXT.map(({ icon: Icon, title }, i) => (
+                <li
+                  key={title}
+                  data-step
+                  className="rounded-2xl border border-orange-100 bg-white/70 px-2 py-3 text-center"
+                >
+                  <span className="mx-auto mb-1.5 flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-orange-50 to-orange-100 text-[#f97316] ring-1 ring-orange-200/60">
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <span className="block text-[11px] font-bold leading-tight text-gray-800">
+                    <span className="tabular-nums text-orange-500">{i + 1}.</span> {title}
+                  </span>
+                </li>
+              ))}
+            </ol>
 
             <div data-rise className="relative z-20">
               <Link
@@ -684,8 +599,7 @@ export function CheckoutSuccessClient({ orderId }: { orderId: string }) {
               data-rise
               className="relative mt-5 flex items-center justify-center gap-1.5 text-xs font-medium text-gray-500"
             >
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" /> Verified
-              by JazzCash
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" /> Verified by JazzCash
             </p>
           </div>
         </div>
