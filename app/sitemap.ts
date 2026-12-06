@@ -5,9 +5,6 @@ import { sql } from "@/db/connections/postgres_connection";
 
 const BASE_URL = settings().appUrl.replace(/\/$/, "");
 
-// Refresh the sitemap periodically so newly published templates appear.
-export const revalidate = 3600;
-
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const templates = await sql`
     SELECT id
