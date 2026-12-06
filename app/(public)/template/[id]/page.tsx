@@ -2,96 +2,222 @@ import type { Metadata } from "next";
 import { SingleTemplateClient } from "@/components/public/sections/templates/SingleTemplateClient";
 import { sql } from "@/db/connections/postgres_connection";
 import settings from "@/config/settings_config";
+import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 
 const config = settings();
 
+const BASE_URL = config.appUrl.replace(/\/$/, "");
+const FALLBACK_OG_IMAGE = "/og-single-template-image.png";
+
 // 1. Enhanced Dynamic Metadata
-export async function generateMetadata({ 
-  params 
-}: { 
-  params: Promise<{ id: string }> 
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
 }): Promise<Metadata> {
-  const resolvedParams = await params;
-  
+  const { id } = await params;
+
+  const canonicalUrl = `${BASE_URL}/template/${id}`;
+
   try {
-    // Fetch only the necessary fields for SEO
     const [template] = await sql`
-      SELECT 
-        t.name, 
-        t.description, 
-        t.thumbnail_url AS "thumbnailUrl", 
+      SELECT
+        t.id,
+        t.name,
+        t.description,
+        t.thumbnail_url AS "thumbnailUrl",
         c.name AS "categoryName"
       FROM templates t
-      JOIN template_categories c ON t.category_id = c.id
-      WHERE t.id = ${resolvedParams.id} AND t.status = 'published'
+      JOIN template_categories c
+        ON t.category_id = c.id
+      WHERE
+        t.id = ${id}
+        AND t.status = 'published'
+      LIMIT 1
     `;
 
+    // Do not index missing or unpublished templates.
     if (!template) {
       return {
-        title: "Template Not Found | Riwainvite",
-        description: "The template you are looking for does not exist or has been removed.",
+        title: "Template Not Found | RiwaInvite",
+        description:
+          "This invitation template is unavailable or has been removed.",
+        robots: {
+          index: false,
+          follow: true,
+          googleBot: {
+            index: false,
+            follow: true,
+          },
+        },
       };
     }
 
-    const title = `${template.name} - ${template.categoryName} Invitation | Riwainvite`;
-    const description = template.description 
-      ? template.description.slice(0, 160) // SEO best practice: keep descriptions under 160 chars
-      : `Create a stunning digital invitation with the ${template.name} template. Fully customizable and ready for your event.`;
-    
-    // Use the template's actual thumbnail for social sharing, fallback to the new single template OG image
-    const ogImage = template.thumbnailUrl || "/og-single-template-image.png";
+    const templateName = template.name;
+    const categoryName = template.categoryName;
+
+    const title = `${templateName} ${categoryName} Invitation Template | RiwaInvite`;
+
+    const description = template.description?.trim()
+      ? template.description.trim().slice(0, 160)
+      : `Explore the ${templateName} ${categoryName.toLowerCase()} invitation template on RiwaInvite. Customize your digital invitation and create a memorable event experience.`;
+
+    // Resolve relative image paths into absolute URLs.
+    const imageUrl = new URL(
+      template.thumbnailUrl || FALLBACK_OG_IMAGE,
+      BASE_URL,
+    ).toString();
+
+    const keywords = [
+      templateName,
+      `${templateName} invitation`,
+      `${categoryName} invitation`,
+      `${categoryName} invitation template`,
+      "digital invitation",
+      "online invitation",
+      "customizable invitation",
+      "RiwaInvite",
+    ];
 
     return {
-      metadataBase: new URL(config.appUrl),
-      title,
-      description,
-      alternates: {
-        canonical: `/template/${resolvedParams.id}`,
+      metadataBase: new URL(BASE_URL),
+
+      title: {
+        absolute: title,
       },
+
+      description,
+
+      keywords,
+
+      applicationName: "RiwaInvite",
+
+      category: "Digital Invitations",
+
+      alternates: {
+        canonical: canonicalUrl,
+      },
+
+      // Explicitly allow indexing and following links.
+      robots: {
+        index: true,
+        follow: true,
+        googleBot: {
+          index: true,
+          follow: true,
+          "max-image-preview": "large",
+          "max-snippet": -1,
+          "max-video-preview": -1,
+        },
+      },
+
       openGraph: {
+        type: "website",
+        locale: "en_PK",
+        url: canonicalUrl,
+        siteName: "RiwaInvite",
         title,
         description,
-        url: `${config.appUrl}/template/${resolvedParams.id}`,
-        siteName: "Riwainvite",
         images: [
           {
-            url: ogImage,
+            url: imageUrl,
             width: 1200,
             height: 630,
-            alt: template.name,
+            alt: `${templateName} ${categoryName} invitation template`,
           },
         ],
-        type: "website",
       },
+
       twitter: {
         card: "summary_large_image",
         title,
         description,
-        images: [ogImage],
+        images: [
+          {
+            url: imageUrl,
+            alt: `${templateName} invitation template`,
+          },
+        ],
         creator: "@riwainvite",
       },
     };
   } catch (error) {
-    console.error("Error generating metadata:", error);
-    // Fallback metadata if the DB query fails
+    console.error(`Failed to generate metadata for template ${id}:`, error);
+
+    // Avoid indexing a page when its published template
+    // information could not be verified.
     return {
-      title: "Premium Invitation Template | Riwainvite",
-      description: "Preview this premium digital invitation template and make it yours today.",
+      title: "Invitation Template | RiwaInvite",
+      description:
+        "Discover customizable digital invitation templates on RiwaInvite.",
+      robots: {
+        index: false,
+        follow: true,
+        googleBot: {
+          index: false,
+          follow: true,
+        },
+      },
     };
   }
 }
 
-// 2. The Page Component
-export default async function SingleTemplatePage({ 
-  params 
-}: { 
-  params: Promise<{ id: string }> 
+export default async function SingleTemplatePage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
 }) {
-  const resolvedParams = await params;
-  
+  const { id } = await params;
+
+  type TemplateBreadcrumb = {
+    id: string;
+    name: string;
+  };
+
+  let template: TemplateBreadcrumb | undefined;
+
+  try {
+    const [result] = await sql`
+      SELECT
+        id,
+        name
+      FROM templates
+      WHERE
+        id = ${id}
+        AND status = 'published'
+      LIMIT 1
+    `;
+
+    if (result) {
+      template = result as unknown as TemplateBreadcrumb;
+    }
+  } catch (error) {
+    console.error(`Failed to fetch template breadcrumb for ${id}:`, error);
+  }
+
+  const baseUrl = config.appUrl.replace(/\/$/, "");
+
   return (
     <main className="min-h-screen w-full bg-[#fdeadb]">
-      <SingleTemplateClient id={resolvedParams.id} />
+      {template && (
+        <BreadcrumbJsonLd
+          items={[
+            {
+              name: "Home",
+              url: baseUrl,
+            },
+            {
+              name: "Templates",
+              url: `${baseUrl}/templates`,
+            },
+            {
+              name: template.name,
+            },
+          ]}
+        />
+      )}
+
+      <SingleTemplateClient id={id} />
     </main>
   );
 }

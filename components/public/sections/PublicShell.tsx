@@ -18,9 +18,16 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <Navbar />
-      <main className="flex-1 pt-20">{children}</main>
-      <Footer />
+      {/* hidden by globals.css when a page marks itself data-bare-page (404 / error) */}
+      <div data-public-chrome className="contents">
+        <Navbar />
+      </div>
+      <main data-public-main className="flex-1 pt-20">
+        {children}
+      </main>
+      <div data-public-chrome className="contents">
+        <Footer />
+      </div>
     </div>
   );
 }

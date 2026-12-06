@@ -8,6 +8,7 @@ import { PublicShell } from "@/components/public/sections/PublicShell";
 import { CustomCursor } from "@/components/providers/CustomCursor";
 import { Suspense } from "react";
 import { SpeedInsights } from "@vercel/speed-insights/next";
+import { JsonLd } from "@/components/seo/JsonLd";
 
 export const metadata: Metadata = {
   title: {
@@ -15,7 +16,7 @@ export const metadata: Metadata = {
     template: "%s | RiwaInvite",
   },
 
-   verification: {
+  verification: {
     google: "DXlQyMi_ZgBNk1vRN7QriGIGEysRfo3SUfzR8gorSBM",
   },
 
@@ -57,6 +58,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         suppressHydrationWarning
         className="flex min-h-full flex-col bg-background font-[family-name:var(--font-body)] text-foreground selection:bg-orange-500/25 selection:text-orange-900 cursor-default"
       >
+        <JsonLd />
+
         <Suspense fallback={null}>
           <SmoothScroll>
             <PublicShell>{children}</PublicShell>

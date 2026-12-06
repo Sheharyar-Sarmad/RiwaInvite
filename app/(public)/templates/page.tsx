@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { TemplateClient } from "@/components/public/sections/templates/TemplateClient";
 import settings from "@/config/settings_config";
+import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 
 const config = settings();
 
@@ -79,14 +80,24 @@ export const metadata: Metadata = {
   },
 };
 
+
 export default function TemplatesPage() {
   return (
     <main className="min-h-screen w-full bg-[#0a0a0a]">
-      {/* 
-        Suspense is required here because <TemplateClient /> uses `useSearchParams()` 
-        to read the active category from the URL. 
-      */}
-      <Suspense 
+      <BreadcrumbJsonLd
+        items={[
+          {
+            name: "Home",
+            url: config.appUrl.replace(/\/$/, ""),
+          },
+          {
+            name: "Templates",
+            url: `${config.appUrl.replace(/\/$/, "")}/templates`,
+          },
+        ]}
+      />
+
+      <Suspense
         fallback={
           <div className="flex h-screen w-full items-center justify-center bg-[#0a0a0a]">
             <div className="h-10 w-10 animate-spin rounded-full border-4 border-orange-500 border-t-transparent" />
