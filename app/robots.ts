@@ -1,4 +1,3 @@
-
 import type { MetadataRoute } from "next";
 
 export default function robots(): MetadataRoute.Robots {
@@ -6,7 +5,17 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: "*",
-        allow: ["/"],
+        allow: [
+          "/",
+          "/login",
+          "/register",
+          "/templates",
+          "/template/",
+          "/craft",
+          "/plans",
+          "/ethos",
+          "/legal",
+        ],
         disallow: [
           "/api/",
           "/dashboard/",

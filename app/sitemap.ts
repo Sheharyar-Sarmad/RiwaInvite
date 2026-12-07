@@ -1,4 +1,3 @@
-
 import type { MetadataRoute } from "next";
 import settings from "@/config/settings_config";
 import { sql } from "@/db/connections/postgres_connection";
@@ -30,6 +29,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
     {
       url: `${BASE_URL}/legal`,
+    },
+    {
+      url: `${BASE_URL}/login`,
+    },
+    {
+      url: `${BASE_URL}/register`,
     },
   ];
 

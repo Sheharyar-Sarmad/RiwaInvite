@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 
 // --- Sections ---
 import { HomeHero } from "@/components/public/sections/home/HomeHero";
@@ -13,31 +13,100 @@ import { CraftTeaser } from "@/components/public/sections/home/CraftTeaser";
 
 const config = settings();
 
+const siteName = "RiwaInvite";
+
+const homeTitle = "RiwaInvite | Digital Wedding & Event Invitations";
+
+const homeDescription =
+  "Create beautiful digital wedding and event invitations with RiwaInvite. Customize elegant designs, share your invitation online, and collect guest RSVPs in one place."
+  
 export const metadata: Metadata = {
   metadataBase: new URL(config.appUrl),
+
   title: {
-    default: "Riwainvite | Premium Digital Invitations",
-    template: "%s · Riwainvite",
+    default: homeTitle,
+    template: "%s | RiwaInvite",
   },
-  description:
-    "Create, send, and track beautiful event invitations. Design, customize, and watch RSVPs roll in. The paperless, eco-friendly way to invite guests.",
+
+  description: homeDescription,
+
   keywords: [
-    "digital invitations",
-    "event invitations",
-    "paperless invitations",
-    "RSVP tracking",
-    "wedding invitations",
-    "party invitations",
-    "Riwainvite",
-    "online invitations",
-    "eco-friendly events",
+    // Brand
+    "RiwaInvite",
+    "RiwaInvite digital invitations",
+    "RiwaInvite wedding invitations",
+
+    // Core invitation searches
+    "digital wedding invitations",
+    "digital wedding invite",
+    "online wedding invitations",
+    "digital event invitations",
+    "online event invitations",
+    "digital invitation maker",
+    "online invitation maker",
+    "wedding invitation maker",
+    "online wedding invitation maker",
+
+    // Templates and customization
+    "wedding invitation templates",
+    "wedding invite templates",
+    "digital wedding invitation templates",
+    "digital invitation templates",
+    "wedding invitation template",
+    "custom wedding invitations",
+    "custom digital invitations",
+    "personalized digital invitations",
+    "personalized wedding invitations",
+    "online wedding invitation design",
+    "wedding invitation card design",
+
+    // Premium and design intent
+    "luxury digital wedding invitations",
+    "premium digital invitations",
+    "elegant wedding invitations",
+    "modern wedding invitations",
+    "custom event invitation designs",
+
+    // Events
+    "birthday invitation maker",
+    "birthday invitations online",
+    "engagement invitations online",
+    "anniversary invitations online",
+    "party invitation maker",
+    "online party invitations",
+    "digital event invitation maker",
+
+    // RSVP and sharing
+    "wedding invitations with RSVP",
+    "digital invitations with RSVP",
+    "online RSVP invitations",
+    "wedding RSVP tracking",
+    "online RSVP management",
+    "guest RSVP management",
+    "wedding invitation website",
+    "shareable wedding invitations",
+    "paperless wedding invitations",
+    "electronic wedding invitations",
+
+    // Product features
+    "AI invitation design",
+    "AI wedding invitation maker",
+    "personalized event invitations",
   ],
-  authors: [{ name: "Riwainvite", url: config.appUrl }],
-  creator: "Riwainvite",
-  publisher: "Riwainvite",
+  authors: [
+    {
+      name: siteName,
+      url: config.appUrl,
+    },
+  ],
+
+  creator: siteName,
+  publisher: siteName,
+
   alternates: {
     canonical: "/",
   },
+
   robots: {
     index: true,
     follow: true,
@@ -49,43 +118,50 @@ export const metadata: Metadata = {
       "max-snippet": -1,
     },
   },
+
   openGraph: {
-    title: "Riwainvite | Premium Digital Invitations",
-    description:
-      "Create, send, and track beautiful event invitations. Design, customize, and watch RSVPs roll in.",
-    url: config.appUrl,
-    siteName: "Riwainvite",
+    type: "website",
+    title: homeTitle,
+    description: homeDescription,
+    url: new URL("/", config.appUrl).toString(),
+    siteName,
     images: [
       {
         url: "/og-home-image.jpg",
         width: 1200,
         height: 630,
-        alt: "Riwainvite 3D Envelope Logo",
+        alt: "RiwaInvite — Beautiful Digital Wedding and Event Invitations",
         type: "image/jpeg",
       },
     ],
     locale: "en_US",
-    type: "website",
   },
+
   twitter: {
     card: "summary_large_image",
-    title: "Riwainvite | Premium Digital Invitations",
-    description:
-      "Create, send, and track beautiful event invitations. Design, customize, and watch RSVPs roll in.",
+    title: homeTitle,
+    description: homeDescription,
     images: ["/og-home-image.jpg"],
-    creator: "@riwainvite", // replace with your actual Twitter/X handle
   },
-  themeColor: "#fdeadb",
-  category: "technology",
-  applicationName: "Riwainvite",
+
+  applicationName: siteName,
+
   appleWebApp: {
     capable: true,
-    title: "Riwainvite",
+    title: siteName,
     statusBarStyle: "default",
   },
+
   formatDetection: {
     telephone: false,
   },
+
+  category: "technology",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#fdeadb",
+  colorScheme: "light",
 };
 
 export default function HomePage() {
