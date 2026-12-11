@@ -248,214 +248,415 @@ export function CodeEditor({
 }
 
 /* -------------------------------------------------------------------------- */
-/* Sandboxed preview. HTML/CSS: no scripts. JSX/TSX: isolated origin.          */
+/* Sandboxed preview.                                                          */
+/*  - HTML / CSS: scripts disabled; the parent measures height directly        */
+/*    (sandbox="allow-same-origin", never combined with allow-scripts).        */
+/*  - JSX / TSX: isolated origin; the iframe reports height via postMessage.   */
+/*  - Height = the #root content, never the iframe viewport.                   */
+/*  - vh units are pinned to the device's viewport height so a section with    */
+/*    "90vh" can't feed back into the iframe's own height.                     */
 /* -------------------------------------------------------------------------- */
 
+/** Viewport heights used to resolve `vh` inside the preview, per device. */
+export const PREVIEW_VIEWPORT_HEIGHT = {
+  desktop: 900,
+  tablet: 1024,
+  mobile: 760,
+} as const;
+
+const DEFAULT_VIEWPORT_HEIGHT = PREVIEW_VIEWPORT_HEIGHT.desktop;
+const MAX_PREVIEW_HEIGHT = 20000;
+
+/**
+ * The Canvas provides the current device's viewport height here, so every
+ * CodePreview (however deep inside WidgetRenderer) resolves vh correctly
+ * without passing a prop through every layer.
+ */
+export const PreviewViewportContext = React.createContext<number>(
+  DEFAULT_VIEWPORT_HEIGHT,
+);
+
+const clampHeight = (n: number) =>
+  Math.min(Math.max(Math.ceil(n), 1), MAX_PREVIEW_HEIGHT);
+
 const esc = (s: string) => s.replace(/<\/script/gi, "<\\/script");
+
+/** Safely embeds any string as a JS string literal inside a <script>. */
+const jsString = (s: string) =>
+  JSON.stringify(s)
+    .replace(/</g, "\\u003c")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+
+/** 90vh -> calc(90 * var(--riwa-vh)) — also handles dvh / svh / lvh. */
+const VH_RE = /(?<![\w.$-])(-?\d*\.?\d+)[dsl]?vh\b/g;
+const rewriteViewportUnits = (s: string) =>
+  s.replace(VH_RE, "calc($1 * var(--riwa-vh, 1vh))");
+
+/** Turns a component module into plain script code that defines `App`. */
+function toRunnableSource(src: string): string {
+  let out = src
+    // side-effect imports: import "./x.css";
+    .replace(/^\s*import\s*['"][^'"]+['"]\s*;?/gm, "")
+    // normal + multi-line + type imports
+    .replace(/^\s*import\s+[\s\S]*?\sfrom\s*['"][^'"]+['"]\s*;?/gm, "")
+    .replace(/^\s*["']use (?:client|strict)["']\s*;?/gm, "");
+
+  // export default function Name / class Name
+  const named = /export\s+default\s+(?:async\s+)?(?:function|class)\s+([A-Za-z_$][\w$]*)/.exec(out);
+  if (named) {
+    out = out.replace(/export\s+default\s+(?=(?:async\s+)?(?:function|class)\s)/, "");
+    if (named[1] !== "App") out += `\nconst App = ${named[1]};`;
+  } else if (/export\s+default\s+(?:async\s+)?function\s*\(/.test(out)) {
+    // export default function (props) { ... }
+    out = out.replace(/export\s+default\s+(async\s+)?function\s*\(/, "$1function App(");
+  } else {
+    const ident = /export\s+default\s+([A-Za-z_$][\w$]*)\s*;?\s*$/m.exec(out);
+    if (ident) {
+      out = out.replace(ident[0], ident[1] === "App" ? "" : `const App = ${ident[1]};`);
+    } else {
+      // export default (props) => ... / export default memo(X)
+      out = out.replace(/export\s+default\s+/, "const App = ");
+    }
+  }
+
+  // named exports: export const X / export function Y
+  out = out.replace(
+    /^(\s*)export\s+(?=(?:const|let|var|function|class|async|type|interface|enum)\b)/gm,
+    "$1",
+  );
+  return out;
+}
+
+/** Height reporter injected into JSX/TSX previews. */
+const heightScript = (docId: string) => `
+<script>
+(function () {
+  var ID = ${jsString(docId)};
+  var timer = 0;
+  var last = -1;
+
+  function measure() {
+    // setTimeout, not requestAnimationFrame: rAF is paused in off-screen
+    // cross-origin iframes, which left stale heights for blocks below the fold.
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      var root = document.getElementById("root");
+      if (!root) return;
+      var h = Math.ceil(Math.max(root.scrollHeight, root.getBoundingClientRect().height));
+      h = Math.max(1, h);
+      if (Math.abs(h - last) > 1) {
+        last = h;
+        parent.postMessage({ __riwaH: h, __riwaId: ID }, "*");
+      }
+    }, 16);
+  }
+
+  function start() {
+    var root = document.getElementById("root");
+    if (!root) return;
+    measure();
+    if (window.ResizeObserver) new ResizeObserver(measure).observe(root);
+    new MutationObserver(measure).observe(root, {
+      childList: true, subtree: true, attributes: true, characterData: true
+    });
+    window.addEventListener("resize", measure);
+    ["load", "loadedmetadata", "loadeddata", "canplay", "transitionend", "animationend"]
+      .forEach(function (t) { document.addEventListener(t, measure, true); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(measure);
+    [100, 300, 700, 1200, 2500].forEach(function (ms) { setTimeout(measure, ms); });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start, { once: true });
+  } else {
+    start();
+  }
+})();
+</script>`;
+
+export type PreviewOptions = {
+  /** Height (px) that 100vh resolves to inside the preview. */
+  viewportHeight?: number;
+  /** Identifies this document so stale height messages are ignored. */
+  docId?: string;
+};
 
 export function buildPreviewDoc(
   lang: CodeLang,
   code: string,
   css = "",
   data: InvitationData = EMPTY_DATA,
+  options: PreviewOptions = {},
 ): string {
+  const viewportHeight = options.viewportHeight ?? DEFAULT_VIEWPORT_HEIGHT;
+  const docId = options.docId ?? "riwa";
+
   const reset = `<style>
+:root{--riwa-vh:${viewportHeight / 100}px}
 *{box-sizing:border-box}
 html,body{
   margin:0;
   padding:0;
   width:100%;
+  height:auto;
   min-height:0;
+  overflow:hidden;
   font-family:ui-sans-serif,system-ui,sans-serif;
 }
-body{
-  overflow-x:hidden;
-}
 #root{
+  display:flow-root;
   width:100%;
   min-height:0;
 }
-${css.replace(/<\/style/gi, "")}
+${rewriteViewportUnits(css).replace(/<\/style/gi, "")}
 </style>`;
-  const height = `
-<script>
-(function () {
-  let frame = 0;
-  let lastHeight = 0;
-
-  const measure = () => {
-    cancelAnimationFrame(frame);
-
-    frame = requestAnimationFrame(() => {
-      const root = document.getElementById("root");
-      const body = document.body;
-      const html = document.documentElement;
-
-      if (!body || !html) return;
-
-      const rootHeight = root
-        ? root.getBoundingClientRect().bottom + window.scrollY
-        : 0;
-
-      const height = Math.ceil(Math.max(
-        body.scrollHeight,
-        body.offsetHeight,
-        html.scrollHeight,
-        html.offsetHeight,
-        rootHeight
-      ));
-
-      if (height !== lastHeight) {
-        lastHeight = height;
-        parent.postMessage({ __riwaH: height }, "*");
-      }
-    });
-  };
-
-  const start = () => {
-    measure();
-
-    const resizeObserver = new ResizeObserver(measure);
-
-    resizeObserver.observe(document.documentElement);
-    resizeObserver.observe(document.body);
-
-    const root = document.getElementById("root");
-    if (root) resizeObserver.observe(root);
-
-    const mutationObserver = new MutationObserver(measure);
-
-    mutationObserver.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      characterData: true
-    });
-
-    window.addEventListener("resize", measure);
-
-    document.addEventListener("load", measure, true);
-    document.addEventListener("loadedmetadata", measure, true);
-    document.addEventListener("loadeddata", measure, true);
-    document.addEventListener("canplay", measure, true);
-
-    if (document.fonts && document.fonts.ready) {
-      document.fonts.ready.then(measure);
-    }
-
-    setTimeout(measure, 100);
-    setTimeout(measure, 500);
-    setTimeout(measure, 1000);
-  };
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", start);
-  } else {
-    start();
-  }
-})();
-</script>
-`;
 
   if (lang === "html") {
-    const html = resolveText(code, data, true);
-    return `<!doctype html><html><head>${reset}</head><body>${esc(html)}${height}</body></html>`;
+    const html = resolveText(rewriteViewportUnits(code), data, true);
+    return `<!doctype html><html><head><meta charset="utf-8">${reset}</head><body><div id="root">${esc(html)}</div></body></html>`;
   }
+
   if (lang === "css") {
-    const styles = resolveText(code, data, false);
-    return `<!doctype html><html><head>${reset}<style>${styles.replace(/<\/style/gi, "")}</style></head><body><div class="preview">CSS preview</div>${height}</body></html>`;
+    const styles = resolveText(rewriteViewportUnits(code), data, false);
+    return `<!doctype html><html><head><meta charset="utf-8">${reset}<style>${styles.replace(/<\/style/gi, "")}</style></head><body><div id="root" class="preview">CSS preview</div></body></html>`;
   }
 
   // JSX / TSX — inject `data` once (resolver may already have done it)
-  let src = code.includes(DATA_MARK) ? code : injectReactData(code, data);
-  src = src.replace(/import\s+.*?from\s+['"].*?['"];?/g, "");
-  src = src.replace(/["']use client["'];?/g, "");
-  src = src.replace(/export\s+default\s+function\s+(\w+)/g, "function $1");
+  const withVh = rewriteViewportUnits(code);
+  const injected = withVh.includes(DATA_MARK) ? withVh : injectReactData(withVh, data);
+  const src = toRunnableSource(injected);
 
-  if (/export\s+default\s+App;?/.test(src)) {
-    src = src.replace(/export\s+default\s+App;?/g, "");
-  } else {
-    src = src.replace(/export\s+default\s+(\w+);?/g, "const App = $1;");
-  }
+  const presets =
+    lang === "tsx"
+      ? [["typescript", { isTSX: true, allExtensions: true }], "react"]
+      : ["react"];
 
-  const preset = lang === "tsx" ? "typescript,react" : "react";
-
-  return `<!doctype html><html><head>${reset}
-<script>
-  window.onerror = function(message) {
-    document.getElementById('root').innerHTML = \`<div style="color: #991b1b; padding: 20px; font-family: monospace; background: #fee2e2; border: 1px solid #f87171; border-radius: 8px; margin: 20px;"><h3 style="margin-top: 0; font-size: 14px;">Syntax Error</h3><pre style="white-space: pre-wrap; font-size: 12px; margin: 0;">\${message}</pre></div>\`;
-    return true;
-  };
-</script>
+  return `<!doctype html><html><head><meta charset="utf-8">${reset}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.4/babel.min.js"></script></head>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.4/babel.min.js"></script>
+</head>
 <body><div id="root"></div>
-<script type="text/babel" data-presets="${preset}">
-  const { useState, useEffect, useRef, useMemo, useCallback } = React;
-  ${esc(src)}
-  if (typeof App !== "undefined") {
-    ReactDOM.createRoot(document.getElementById("root")).render(<App data={data} />);
+<script>
+(function () {
+  var rootEl = document.getElementById("root");
+
+  function showError(title, message) {
+    rootEl.innerHTML = "";
+    var box = document.createElement("div");
+    box.style.cssText = "color:#991b1b;padding:20px;font-family:monospace;background:#fee2e2;border:1px solid #f87171;border-radius:8px;margin:20px;";
+    var h = document.createElement("h3");
+    h.style.cssText = "margin:0 0 8px;font-size:14px;";
+    h.textContent = title;
+    var pre = document.createElement("pre");
+    pre.style.cssText = "white-space:pre-wrap;font-size:12px;margin:0;";
+    pre.textContent = String(message);
+    box.appendChild(h);
+    box.appendChild(pre);
+    rootEl.appendChild(box);
   }
-</script>${height}</body></html>`;
+
+  window.onerror = function (message) {
+    showError("Runtime error", message);
+    return true;
+  };
+
+  if (!window.React || !window.ReactDOM || !window.Babel) {
+    showError("Preview failed", "Could not load React or Babel. Check your connection.");
+    return;
+  }
+
+  var compiled;
+  try {
+    compiled = Babel.transform(${jsString(src)}, {
+      filename: ${jsString(lang === "tsx" ? "App.tsx" : "App.jsx")},
+      presets: ${JSON.stringify(presets)}
+    }).code;
+  } catch (e) {
+    showError("Syntax error", e && e.message ? e.message : e);
+    return;
+  }
+
+  var mod;
+  try {
+    // Hooks live in the outer scope; user code runs in its own scope so it
+    // can still write "const { useState } = React" without a redeclare error.
+    mod = new Function(
+      "React", "ReactDOM",
+      "const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useReducer, useContext, useId, Fragment } = React;\\n" +
+      "return (function () {\\n" + compiled +
+      "\\n;return { App: typeof App !== 'undefined' ? App : null, data: typeof data !== 'undefined' ? data : undefined };\\n})();"
+    )(React, ReactDOM);
+  } catch (e) {
+    showError("Runtime error", e && e.message ? e.message : e);
+    return;
+  }
+
+  if (!mod || !mod.App) {
+    showError("Nothing to render", "Export a component, e.g. export default function App() { ... }");
+    return;
+  }
+
+  ReactDOM.createRoot(rootEl).render(React.createElement(mod.App, { data: mod.data }));
+})();
+</script>${heightScript(docId)}</body></html>`;
 }
+
+/* -------------------------------------------------------------------------- */
 
 export type CodePreviewProps = {
   lang: CodeLang;
   code: string;
   css?: string;
   data?: InvitationData;
+  /** Pass PREVIEW_VIEWPORT_HEIGHT[device] from the canvas. */
+  viewportHeight?: number;
 };
 
-export function CodePreview({ lang, code, css, data }: CodePreviewProps) {
-  const ref = React.useRef<HTMLIFrameElement>(null);
-  const [h, setH] = React.useState(80);
+let previewSeq = 0;
 
+function useDebouncedValue<T>(value: T, ms: number): T {
+  const [debounced, setDebounced] = React.useState(value);
+  React.useEffect(() => {
+    const t = window.setTimeout(() => setDebounced(value), ms);
+    return () => window.clearTimeout(t);
+  }, [value, ms]);
+  return debounced;
+}
+
+export function CodePreview({
+  lang,
+  code,
+  css = "",
+  data,
+  viewportHeight: viewportHeightProp,
+}: CodePreviewProps) {
+  const contextViewportHeight = React.useContext(PreviewViewportContext);
+  const viewportHeight = viewportHeightProp ?? contextViewportHeight;
+  const ref = React.useRef<HTMLIFrameElement>(null);
+  const [h, setH] = React.useState(1);
+  const isReact = lang === "jsx" || lang === "tsx";
+
+  // Don't reload the iframe on every keystroke.
+  const debouncedCode = useDebouncedValue(code, 300);
+  const debouncedCss = useDebouncedValue(css, 300);
+
+  // Rebuild only when data actually changes, not when its object identity does.
+  const dataRef = React.useRef<InvitationData>(data ?? EMPTY_DATA);
+  dataRef.current = data ?? EMPTY_DATA;
+  const dataKey = React.useMemo(() => {
+    try {
+      return JSON.stringify(data ?? EMPTY_DATA);
+    } catch {
+      return String(Math.random());
+    }
+  }, [data]);
+
+  const { doc, docId } = React.useMemo(() => {
+    const id = `riwa-${++previewSeq}`;
+    return {
+      docId: id,
+      doc: buildPreviewDoc(lang, debouncedCode, debouncedCss, dataRef.current, {
+        viewportHeight,
+        docId: id,
+      }),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lang, debouncedCode, debouncedCss, dataKey, viewportHeight]);
+
+  const docIdRef = React.useRef(docId);
+  React.useLayoutEffect(() => {
+    docIdRef.current = docId;
+  }, [docId]);
+
+  const apply = React.useCallback((raw: number) => {
+    if (!Number.isFinite(raw)) return;
+    const next = clampHeight(raw);
+    setH((prev) => (Math.abs(prev - next) > 1 ? next : prev));
+  }, []);
+
+  /* JSX / TSX: height arrives by postMessage from the current document only. */
   React.useEffect(() => {
     const on = (e: MessageEvent) => {
       if (e.source !== ref.current?.contentWindow) return;
-
-      const payload = e.data as {
-        __riwaH?: unknown;
-      } | null;
-
-      if (
-        typeof payload?.__riwaH === "number" &&
-        Number.isFinite(payload.__riwaH)
-      ) {
-        const nextHeight = Math.min(
-          Math.max(Math.ceil(payload.__riwaH), 1),
-          10000,
-        );
-
-        setH((previous) => (previous === nextHeight ? previous : nextHeight));
-      }
+      const payload = e.data as { __riwaH?: unknown; __riwaId?: unknown } | null;
+      if (!payload || payload.__riwaId !== docIdRef.current) return;
+      if (typeof payload.__riwaH === "number") apply(payload.__riwaH);
     };
-
     window.addEventListener("message", on);
+    return () => window.removeEventListener("message", on);
+  }, [apply]);
 
-    return () => {
-      window.removeEventListener("message", on);
+  /* HTML / CSS: scripts are off, so the parent measures #root itself. */
+  const cleanupRef = React.useRef<(() => void) | null>(null);
+  const remeasureRef = React.useRef<(() => void) | null>(null);
+
+  const handleLoad = React.useCallback(() => {
+    cleanupRef.current?.();
+    cleanupRef.current = null;
+    remeasureRef.current = null;
+    if (isReact) return;
+
+    const frameDoc = ref.current?.contentDocument;
+    const root = frameDoc?.getElementById("root");
+    if (!frameDoc || !root) return;
+
+    let t = 0;
+    const measure = () => {
+      window.clearTimeout(t);
+      t = window.setTimeout(() => {
+        apply(Math.max(root.scrollHeight, root.getBoundingClientRect().height));
+      }, 16);
     };
-  }, []);
 
-  const doc = React.useMemo(
-    () => buildPreviewDoc(lang, code, css, data ?? EMPTY_DATA),
-    [lang, code, css, data],
-  );
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(root);
+    const mo = new MutationObserver(measure);
+    mo.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
+    frameDoc.addEventListener("load", measure, true);
+    frameDoc.fonts?.ready.then(measure).catch(() => {});
+    const timers = [100, 300, 700, 1200].map((ms) => window.setTimeout(measure, ms));
+
+    remeasureRef.current = measure;
+    cleanupRef.current = () => {
+      ro.disconnect();
+      mo.disconnect();
+      window.clearTimeout(t);
+      timers.forEach((id) => window.clearTimeout(id));
+      frameDoc.removeEventListener("load", measure, true);
+    };
+  }, [isReact, apply]);
+
+  // Width changes (device switch) re-measure HTML/CSS previews.
+  React.useEffect(() => {
+    const el = ref.current;
+    if (!el || isReact) return;
+    const ro = new ResizeObserver(() => remeasureRef.current?.());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isReact]);
+
+  React.useEffect(() => () => cleanupRef.current?.(), []);
 
   return (
     <iframe
       ref={ref}
       title="Custom code preview"
       srcDoc={doc}
-      sandbox={lang === "jsx" || lang === "tsx" ? "allow-scripts" : ""}
+      onLoad={handleLoad}
+      // Never give both allow-scripts and allow-same-origin to one frame.
+      sandbox={isReact ? "allow-scripts" : "allow-same-origin"}
+      scrolling="no"
       style={{
+        display: "block",
         width: "100%",
         height: `${h}px`,
         minHeight: 0,
         border: 0,
-        display: "block",
+        margin: 0,
+        padding: 0,
         verticalAlign: "top",
         overflow: "hidden",
       }}

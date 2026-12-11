@@ -66,7 +66,13 @@ import {
   type BuilderElement,
   type CustomCode,
 } from "./WidgetRenderer";
-import { CodeEditor, CodePreview, type CodeLang } from "./CodeEditor";
+import {
+  CodeEditor,
+  CodePreview,
+  PREVIEW_VIEWPORT_HEIGHT,
+  PreviewViewportContext,
+  type CodeLang,
+} from "./CodeEditor";
 
 /* ========================================================================== */
 /* Constants & helpers                                                        */
@@ -106,6 +112,61 @@ export type PageSettings = {
   customCode: string;
   customCodeLang: CodeLang;
 };
+
+const DEFAULT_PAGE_SETTINGS: PageSettings = {
+  backgroundColor: "#ffffff",
+  entranceAnimation: "none",
+  customCss: "",
+  customCode: "",
+  customCodeLang: "html",
+};
+
+/** Saved page settings may be partial (older templates): always merge over defaults. */
+const mergePageSettings = (raw: unknown): PageSettings => {
+  const p = raw && typeof raw === "object" ? (raw as Partial<PageSettings>) : {};
+  return {
+    backgroundColor: p.backgroundColor || DEFAULT_PAGE_SETTINGS.backgroundColor,
+    entranceAnimation: p.entranceAnimation || DEFAULT_PAGE_SETTINGS.entranceAnimation,
+    customCss: typeof p.customCss === "string" ? p.customCss : "",
+    customCode: typeof p.customCode === "string" ? p.customCode : "",
+    customCodeLang: (p.customCodeLang as CodeLang) || "html",
+  };
+};
+
+/**
+ * Cleans elements loaded from the database or a draft.
+ * - Guarantees id / content / styles exist (older or hand-edited data could crash the canvas).
+ * - Code blocks: `content.code` is the single source of truth while editing.
+ *   A saved non-CSS `customCode` (written on save) is moved into content and cleared,
+ *   so the canvas never shows a stale copy of the code after you edit it.
+ */
+function normalizeElements(raw: unknown): BuilderElement[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  return raw
+    .filter((e): e is Record<string, any> => !!e && typeof e === "object" && typeof (e as any).type === "string")
+    .map((e) => {
+      const content: Record<string, any> =
+        e.content && typeof e.content === "object" ? { ...e.content } : {};
+      const styles: Record<string, string> =
+        e.styles && typeof e.styles === "object" ? { ...e.styles } : {};
+      let customCode: CustomCode = (e.customCode as CustomCode) ?? null;
+
+      if (e.type === "html" && customCode && customCode.language !== "css") {
+        if (!String(content.code ?? "").trim() && customCode.code) {
+          content.code = customCode.code;
+          content.lang = content.lang || customCode.language;
+        }
+        customCode = null;
+      }
+
+      let id = typeof e.id === "string" && e.id ? e.id : genId();
+      if (seen.has(id)) id = genId();
+      seen.add(id);
+
+      return { id, type: e.type as string, content, styles, customCode };
+    });
+}
 
 /**
  * The user's current design state, auto-saved by the Rehearsal page.
@@ -196,6 +257,12 @@ const toCss = (s: Record<string, string>) =>
         `${k.startsWith("--") ? k : k.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase())}: ${v};`,
     )
     .join("\n");
+
+const sameStyles = (a: Record<string, string>, b: Record<string, string>) => {
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => a[k] === b[k]);
+};
 
 const pkr = new Intl.NumberFormat("en-PK", {
   style: "currency",
@@ -719,16 +786,17 @@ function GalleryField({
           }}
         />
         <div className="grid grid-cols-4 gap-1.5">
-          {urls.map((u) => (
+          {urls.map((u, i) => (
             <div
-              key={u}
+              // index in the key: the same URL can appear twice
+              key={`${i}-${u}`}
               className="group relative aspect-square overflow-hidden rounded-lg border border-slate-200"
             >
               <img src={u} alt="" className="size-full object-cover" />
               <button
                 type="button"
                 aria-label="Remove image"
-                onClick={() => onChange(urls.filter((x) => x !== u))}
+                onClick={() => onChange(urls.filter((_, j) => j !== i))}
                 className="absolute inset-0 grid place-items-center bg-black/40 text-white opacity-0 transition group-hover:opacity-100"
               >
                 <X className="size-4" />
@@ -1058,6 +1126,16 @@ export function ElementorBuilder({
   const syncHist = () =>
     setHist({ undo: past.current.length > 0, redo: future.current.length > 0 });
 
+  /** Replaces all elements and clears undo history (used when loading). */
+  const resetElements = (els: BuilderElement[]) => {
+    elRef.current = els;
+    setElementsState(els);
+    past.current = [];
+    future.current = [];
+    last.current = null;
+    syncHist();
+  };
+
   const commit = (
     fn: (els: BuilderElement[]) => BuilderElement[],
     key?: string,
@@ -1083,6 +1161,7 @@ export function ElementorBuilder({
     if (!p) return;
     future.current.push(elRef.current);
     elRef.current = p;
+    last.current = null;
     setElementsState(p);
     syncHist();
   };
@@ -1091,6 +1170,7 @@ export function ElementorBuilder({
     if (!f) return;
     past.current.push(elRef.current);
     elRef.current = f;
+    last.current = null;
     setElementsState(f);
     syncHist();
   };
@@ -1117,13 +1197,8 @@ export function ElementorBuilder({
   const [galleryUrls, setGalleryUrls] = React.useState<string[]>([]);
   const [videoUrls, setVideoUrls] = React.useState<string[]>([]);
   const [musicUrls, setMusicUrls] = React.useState<string[]>([]);
-  const [pageSettings, setPageSettings] = React.useState<PageSettings>({
-    backgroundColor: "#ffffff",
-    entranceAnimation: "none",
-    customCss: "",
-    customCode: "",
-    customCodeLang: "html" as CodeLang,
-  });
+  const [pageSettings, setPageSettings] =
+    React.useState<PageSettings>(DEFAULT_PAGE_SETTINGS);
   const patchPage = (p: Partial<PageSettings>) =>
     setPageSettings((s) => ({ ...s, ...p }));
 
@@ -1131,6 +1206,52 @@ export function ElementorBuilder({
   const [catModal, setCatModal] = React.useState(false);
   const [dropIndex, setDropIndex] = React.useState<number | null>(null);
   const canvasRef = React.useRef<HTMLDivElement>(null);
+
+  /* ---- unsaved-changes tracking (admin) ---- */
+  const designSig = React.useMemo(
+    () =>
+      JSON.stringify([
+        elements,
+        pageSettings,
+        name,
+        description,
+        categoryId,
+        thumbnailUrl,
+        isPremium,
+        price,
+        customSlugPrice,
+        allowsCustomSlug,
+        status,
+        coreNames,
+        galleryUrls,
+        videoUrls,
+        musicUrls,
+      ]),
+    [
+      elements,
+      pageSettings,
+      name,
+      description,
+      categoryId,
+      thumbnailUrl,
+      isPremium,
+      price,
+      customSlugPrice,
+      allowsCustomSlug,
+      status,
+      coreNames,
+      galleryUrls,
+      videoUrls,
+      musicUrls,
+    ],
+  );
+  const [savedSig, setSavedSig] = React.useState<string | null>(null);
+  const [cleanTick, setCleanTick] = React.useState(0);
+  // Bumping cleanTick marks the state of that render as "saved".
+  React.useEffect(() => {
+    setSavedSig(designSig);
+  }, [cleanTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dirty = !isRehearsal && savedSig !== null && designSig !== savedSig;
 
   // ---- live sample data used to resolve dynamic widgets in the canvas ----
   const previewData = React.useMemo<InvitationData>(
@@ -1168,20 +1289,16 @@ export function ElementorBuilder({
   onLoadErrorRef.current = onLoadError;
 
   const applyDraft = (d: RehearsalSnapshot) => {
-    const els = Array.isArray(d.elements) ? d.elements : [];
-    setElementsState(els);
-    elRef.current = els;
-    past.current = [];
-    future.current = [];
-    syncHist();
-    if (d.pageSettings) setPageSettings((s) => ({ ...s, ...d.pageSettings }));
+    resetElements(normalizeElements(d.elements));
+    if (d.pageSettings)
+      setPageSettings((s) => mergePageSettings({ ...s, ...d.pageSettings }));
     setCoreNames({
       bride: d.coreNames?.bride ?? "",
       groom: d.coreNames?.groom ?? "",
     });
-    setGalleryUrls(d.galleryUrls ?? []);
-    setVideoUrls(d.videoUrls ?? []);
-    setMusicUrls(d.musicUrls ?? []);
+    setGalleryUrls(Array.isArray(d.galleryUrls) ? d.galleryUrls : []);
+    setVideoUrls(Array.isArray(d.videoUrls) ? d.videoUrls : []);
+    setMusicUrls(Array.isArray(d.musicUrls) ? d.musicUrls : []);
     setThumbnailUrl(d.thumbnailUrl ?? "");
   };
 
@@ -1199,11 +1316,14 @@ export function ElementorBuilder({
       return;
     }
 
+    let cancelled = false;
+
     const fetchTemplate = async () => {
       try {
         const res = await apiClient.get(
           loadPath ?? `/admin/dashboard/templates/${initialTemplateId}`,
         );
+        if (cancelled) return;
         const data = res.data.data;
 
         setName(data.name || "Untitled Template");
@@ -1215,9 +1335,9 @@ export function ElementorBuilder({
         setPrice(String(data.price || 0));
         setCustomSlugPrice(String(data.custom_slug_price ?? 1000));
         setAllowsCustomSlug(data.allows_custom_slug !== false);
-        setGalleryUrls(data.gallery_urls || []);
-        setVideoUrls(data.video_urls || []);
-        setMusicUrls(data.music_urls || []);
+        setGalleryUrls(Array.isArray(data.gallery_urls) ? data.gallery_urls : []);
+        setVideoUrls(Array.isArray(data.video_urls) ? data.video_urls : []);
+        setMusicUrls(Array.isArray(data.music_urls) ? data.music_urls : []);
 
         if (data.core_names_config) {
           setCoreNames({
@@ -1227,17 +1347,17 @@ export function ElementorBuilder({
         }
 
         if (data.design_schema) {
-          if (data.design_schema.pageSettings) {
-            setPageSettings(data.design_schema.pageSettings);
-          }
-          if (data.design_schema.elements) {
-            setElementsState(data.design_schema.elements);
-            elRef.current = data.design_schema.elements;
-          }
+          // Merge over defaults: older templates may miss customCode etc.
+          setPageSettings(mergePageSettings(data.design_schema.pageSettings));
+          resetElements(normalizeElements(data.design_schema.elements));
         }
+        setSelectedId(null);
 
         // Rehearsal: the user's saved draft overrides the template defaults.
         if (isRehearsal && initialDesign) applyDraft(initialDesign);
+
+        // Everything just loaded counts as "saved".
+        setCleanTick((t) => t + 1);
 
         if (isRehearsal) {
           hydrated.current = true;
@@ -1251,6 +1371,7 @@ export function ElementorBuilder({
         }
         onLoadedRef.current?.(data);
       } catch (error: any) {
+        if (cancelled) return;
         console.error(
           "LOAD ERROR DETAILS:",
           error.response?.data || error.message,
@@ -1268,6 +1389,9 @@ export function ElementorBuilder({
     };
 
     void fetchTemplate();
+    return () => {
+      cancelled = true;
+    };
   }, [initialTemplateId, initialDesign, isRehearsal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- A3/A4: emit snapshots to the Rehearsal page ---- */
@@ -1318,7 +1442,8 @@ export function ElementorBuilder({
       content: { ...structuredClone(w?.defaultContent ?? {}), ...content },
       styles: {
         margin: "0px",
-        padding: "10px",
+        // Code blocks are full sections: no padding, so they sit edge to edge with no gap.
+        padding: type === "html" ? "0px" : "10px",
         ...(w?.defaultStyles ?? {}),
       } as Record<string, string>,
       customCode: null,
@@ -1344,10 +1469,12 @@ export function ElementorBuilder({
     commit((els) => {
       const from = els.findIndex((e) => e.id === id);
       if (from < 0) return els;
+      const target = index > from ? index - 1 : index;
+      if (target === from) return els; // dropped in place: no undo step
       const n = [...els];
       const [it] = n.splice(from, 1);
       if (!it) return els;
-      n.splice(index > from ? index - 1 : index, 0, it);
+      n.splice(target, 0, it);
       return n;
     });
   const remove = (id: string) => {
@@ -1428,50 +1555,6 @@ export function ElementorBuilder({
           ),
       }
     : null;
-
-  /* ---- keyboard ---- */
-  React.useEffect(() => {
-    const h = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      const typing =
-        /input|textarea|select/i.test(t.tagName) ||
-        t.isContentEditable ||
-        !!t.closest(".monaco-editor");
-      const mod = e.ctrlKey || e.metaKey;
-      if (typing) return;
-      if (mod && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
-      } else if (mod && e.key.toLowerCase() === "y") {
-        e.preventDefault();
-        redo();
-      } else if (mod && e.key.toLowerCase() === "d" && selectedId) {
-        e.preventDefault();
-        duplicate(selectedId);
-      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedId) {
-        e.preventDefault();
-        remove(selectedId);
-      } else if (e.key === "Escape") {
-        setSelectedId(null);
-        setPreview(false);
-      }
-    };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /* ---- A5: native "unsaved changes" warning is admin-only (rehearsal auto-saves) ---- */
-  React.useEffect(() => {
-    if (isRehearsal) return;
-    if (elements.length === 0) return;
-    const h = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = "";
-    };
-    window.addEventListener("beforeunload", h);
-    return () => window.removeEventListener("beforeunload", h);
-  }, [elements.length, isRehearsal]);
 
   /* ---- drag & drop ---- */
   const hasDnD = (e: React.DragEvent) =>
@@ -1601,6 +1684,8 @@ export function ElementorBuilder({
 
   /* ---- save (admin only; rehearsal saves through onSnapshot) ---- */
   const handleSave = async () => {
+    if (isRehearsal || isSaving) return;
+
     // List every required field that is still empty so the user knows exactly what to fix.
     const missing: string[] = [];
     if (!name.trim()) missing.push("Template name");
@@ -1626,6 +1711,8 @@ export function ElementorBuilder({
     }
 
     setIsSaving(true);
+    // Remember exactly what is being saved; edits made during the request stay "unsaved".
+    const sigAtSave = designSig;
 
     const payload = {
       name: name.trim(),
@@ -1697,6 +1784,7 @@ export function ElementorBuilder({
           type: "success",
         });
       }
+      setSavedSig(sigAtSave);
     } catch (error: any) {
       console.error(
         "SAVE ERROR DETAILS:",
@@ -1716,6 +1804,61 @@ export function ElementorBuilder({
       setIsSaving(false);
     }
   };
+
+  // Always call the latest handleSave from the keyboard handler (no stale state).
+  const saveRef = React.useRef(handleSave);
+  saveRef.current = handleSave;
+
+  /* ---- keyboard ---- */
+  React.useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+
+      // Ctrl/Cmd+S saves from anywhere, including inputs and the code editor.
+      if (mod && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (!isRehearsal) void saveRef.current();
+        return;
+      }
+
+      const t = e.target as HTMLElement;
+      const typing =
+        /input|textarea|select/i.test(t.tagName) ||
+        t.isContentEditable ||
+        !!t.closest(".monaco-editor");
+      if (typing) return;
+      if (mod && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if (mod && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        redo();
+      } else if (mod && e.key.toLowerCase() === "d" && selectedId) {
+        e.preventDefault();
+        duplicate(selectedId);
+      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedId) {
+        e.preventDefault();
+        remove(selectedId);
+      } else if (e.key === "Escape") {
+        setSelectedId(null);
+        setPreview(false);
+      }
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [selectedId, isRehearsal]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* ---- A5: "unsaved changes" warning is admin-only and only when something actually changed ---- */
+  React.useEffect(() => {
+    if (!dirty) return;
+    const h = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, [dirty]);
 
   /* ---- data binding (inspector) ---- */
   const bind: string =
@@ -1924,6 +2067,8 @@ export function ElementorBuilder({
     .join("\n")
     .replace(/<\/style/gi, "");
 
+  const hasElements = elements.length > 0;
+
   /* ---- A5: context handed to a custom top bar ---- */
   const topBarCtx: BuilderTopBarContext = {
     undo,
@@ -1956,6 +2101,12 @@ export function ElementorBuilder({
             <Link
               href="/admin/dashboard/templates/new"
               aria-label="Back"
+              onClick={(e) => {
+                // Client-side navigation skips "beforeunload", so ask here.
+                if (dirty && !window.confirm("You have unsaved changes. Leave without saving?")) {
+                  e.preventDefault();
+                }
+              }}
               className="rounded-lg p-2 text-slate-500 hover:bg-orange-50 hover:text-orange-600"
             >
               <ArrowLeft className="size-5" />
@@ -1966,6 +2117,15 @@ export function ElementorBuilder({
               aria-label="Template name"
               className="w-64 border-b border-transparent bg-transparent text-sm font-semibold text-slate-800 outline-none focus:border-orange-500"
             />
+            {dirty && (
+              <span
+                className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400"
+                title="Press Ctrl+S to save"
+              >
+                <span className="size-1.5 rounded-full bg-orange-500" />
+                Unsaved
+              </span>
+            )}
             <div className="ml-2 flex items-center gap-0.5">
               <button
                 type="button"
@@ -2002,6 +2162,7 @@ export function ElementorBuilder({
                 onClick={() => setDevice(d)}
                 aria-label={d}
                 aria-pressed={device === d}
+                title={`${d[0]!.toUpperCase()}${d.slice(1)} · ${DEVICES[d]}px`}
                 className={`relative rounded-lg p-1.5 ${device === d ? "text-orange-500" : "text-slate-500 hover:text-slate-800"}`}
               >
                 {device === d && (
@@ -2042,6 +2203,7 @@ export function ElementorBuilder({
               type="button"
               onClick={() => void handleSave()}
               disabled={isSaving || cloud.uploading}
+              title="Save (Ctrl+S)"
               className="flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-b from-orange-400 to-orange-600 px-5 py-2 text-sm font-medium text-white shadow-lg shadow-orange-500/30 transition hover:opacity-90 disabled:opacity-60"
             >
               {isSaving ? (
@@ -2217,6 +2379,10 @@ export function ElementorBuilder({
                         onClick={() => {
                           setSelectedId(el.id);
                           setInspectorTab("content");
+                          // Bring the block into view on the canvas.
+                          canvasRef.current
+                            ?.querySelector<HTMLElement>(`[data-wrap="${el.id}"]`)
+                            ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
                         }}
                         className={`group my-0.5 flex cursor-pointer items-center gap-2 rounded-lg border px-2 py-1.5 text-xs transition ${selectedId === el.id ? "border-orange-400 bg-orange-50 text-orange-700" : "border-transparent text-slate-600 hover:bg-slate-50"} ${hidden ? "opacity-50" : ""}`}
                       >
@@ -2308,7 +2474,7 @@ export function ElementorBuilder({
               <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-3 py-2">
                 <p className="truncate text-[11px] text-slate-500">
                   {selectedIsCode
-                    ? "Editing the selected code block"
+                    ? `Editing the selected code block · ${layerName(selected!)}`
                     : "Page-level code (shown below your blocks)"}
                 </p>
                 <div className="flex shrink-0 gap-1">
@@ -2394,7 +2560,7 @@ export function ElementorBuilder({
 
         {/* CANVAS */}
         <main
-          className="relative min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-slate-200/50"
+          className="relative min-w-0 flex-1 overflow-auto bg-slate-200/50"
           style={{
             backgroundImage: "radial-gradient(#d6c7bb 1px, transparent 1px)",
             backgroundSize: "18px 18px",
@@ -2407,126 +2573,154 @@ export function ElementorBuilder({
           }}
           onClick={() => setSelectedId(null)}
         >
-          <div className="flex min-h-full justify-center p-8">
-            <motion.div
-              ref={canvasRef}
-              animate={{ width: DEVICES[device] }}
-              transition={{ type: "spring", stiffness: 260, damping: 30 }}
-              style={{
-                maxWidth: "100%",
-                backgroundColor: pageSettings.backgroundColor,
-              }}
-              className="riwa-canvas relative min-h-[70dvh] self-start rounded-xl shadow-2xl ring-1 ring-slate-200"
+          {/* Desktop shrinks to fit the panel; tablet/mobile keep their exact width and scroll sideways. */}
+          <div
+            className={`flex min-h-full p-8 ${device === "desktop" ? "w-full" : "w-max min-w-full"}`}
+          >
+            {/* vh inside code blocks resolves to this device's screen height. */}
+            <PreviewViewportContext.Provider
+              value={PREVIEW_VIEWPORT_HEIGHT[device]}
             >
-              {pageCss && (
-                <style>{`@scope (.riwa-canvas) { ${pageCss} }`}</style>
-              )}
               <motion.div
-                key={pageSettings.entranceAnimation}
-                initial={anim.initial}
-                animate={anim.animate}
-                transition={{ duration: 0.6, ease: "easeOut" }}
-                className="p-4"
+                ref={canvasRef}
+                data-device={device}
+                animate={{ width: DEVICES[device] }}
+                transition={{ type: "spring", stiffness: 260, damping: 30 }}
+                style={{
+                  maxWidth: device === "desktop" ? "100%" : "none",
+                  backgroundColor: pageSettings.backgroundColor,
+                }}
+                className={`riwa-canvas relative mx-auto shrink-0 self-start shadow-2xl ring-1 ring-slate-200 ${hasElements ? "" : "min-h-[70dvh] rounded-xl"}`}
               >
-                {elements.length === 0 && (
-                  <div
-                    className={`grid min-h-[50dvh] place-items-center rounded-xl border-2 border-dashed text-center transition ${dropIndex !== null ? "border-orange-400 bg-orange-50/60" : "border-slate-200"}`}
-                  >
-                    <div className="space-y-2 text-slate-400">
-                      <Layers className="mx-auto size-8" />
-                      <p className="text-sm">
-                        Drag a widget here, or click one on the left.
-                      </p>
-                    </div>
-                  </div>
+                {pageCss && (
+                  <style>{`@scope (.riwa-canvas) { ${pageCss} }`}</style>
                 )}
-
-                {elements.map((el, i) => (
-                  <React.Fragment key={el.id}>
-                    {dropIndex === i && (
-                      <div className="my-1 h-1 rounded-full bg-orange-500" />
-                    )}
+                <motion.div
+                  key={pageSettings.entranceAnimation}
+                  initial={anim.initial}
+                  animate={anim.animate}
+                  transition={{ duration: 0.6, ease: "easeOut" }}
+                  // No padding once there are blocks: sections sit edge to edge like the published page.
+                  className={hasElements ? "" : "p-4"}
+                >
+                  {!hasElements && (
                     <div
-                      data-wrap
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (!preview) setSelectedId(el.id);
-                      }}
-                      className={`group relative rounded-sm outline outline-2 outline-offset-0 transition-[outline-color] ${preview ? "outline-transparent" : selectedId === el.id ? "cursor-pointer outline-orange-500" : "cursor-pointer outline-transparent hover:outline-orange-300"}`}
+                      className={`grid min-h-[50dvh] place-items-center rounded-xl border-2 border-dashed text-center transition ${dropIndex !== null ? "border-orange-400 bg-orange-50/60" : "border-slate-200"}`}
                     >
-                      <WidgetRenderer
-                        element={resolveElement(el, previewData)}
-                        editing={!preview}
-                        device={device}
-                      />
-                      {selectedId === el.id && !preview && (
-                        <>
-                          <span className="absolute -top-5 left-0 z-10 rounded-t-md bg-orange-500 px-2 py-0.5 text-[10px] font-medium text-white">
-                            {el.type === "html"
-                              ? String(el.content.lang || "html").toUpperCase()
-                              : (REGISTRY[el.type]?.name ?? el.type)}
-                          </span>
-                          <div className="absolute -top-5 right-0 z-10 flex items-center rounded-t-md bg-orange-500 text-white">
-                            <span
-                              draggable
-                              onDragStart={(e) => {
-                                e.stopPropagation();
-                                e.dataTransfer.setData(
-                                  "application/x-element",
-                                  el.id,
-                                );
-                                e.dataTransfer.effectAllowed = "move";
-                              }}
-                              onDragEnd={() => setDropIndex(null)}
-                              title="Drag to reorder"
-                              className="cursor-grab p-1 hover:bg-orange-600 active:cursor-grabbing"
-                            >
-                              <GripVertical className="size-3.5" />
-                            </span>
-                            <button
-                              type="button"
-                              title="Duplicate (Ctrl+D)"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                duplicate(el.id);
-                              }}
-                              className="p-1 hover:bg-orange-600"
-                            >
-                              <Copy className="size-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              title="Delete"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                remove(el.id);
-                              }}
-                              className="p-1 hover:bg-red-600"
-                            >
-                              <Trash2 className="size-3.5" />
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </React.Fragment>
-                ))}
-                {dropIndex === elements.length && elements.length > 0 && (
-                  <div className="my-1 h-1 rounded-full bg-orange-500" />
-                )}
-
-                {pageSettings.customCode.trim() &&
-                  pageSettings.customCodeLang !== "css" && (
-                    <div className="pointer-events-none mt-2 border-t border-dashed border-orange-200 pt-2">
-                      <CodePreview
-                        lang={pageSettings.customCodeLang}
-                        code={pageSettings.customCode}
-                        data={previewData}
-                      />
+                      <div className="space-y-2 text-slate-400">
+                        <Layers className="mx-auto size-8" />
+                        <p className="text-sm">
+                          Drag a widget here, or click one on the left.
+                        </p>
+                      </div>
                     </div>
                   )}
+
+                  {elements.map((el, i) => (
+                    <React.Fragment key={el.id}>
+                      {dropIndex === i && (
+                        <div className="relative z-20 h-0">
+                          <div className="absolute inset-x-0 -top-0.5 h-1 rounded-full bg-orange-500" />
+                        </div>
+                      )}
+                      <div
+                        data-wrap={el.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!preview) setSelectedId(el.id);
+                        }}
+                        className={`group relative outline outline-2 -outline-offset-2 transition-[outline-color] ${preview ? "outline-transparent" : selectedId === el.id ? "cursor-pointer outline-orange-500" : "cursor-pointer outline-transparent hover:outline-orange-300"}`}
+                      >
+                        <WidgetRenderer
+                          element={resolveElement(el, previewData)}
+                          editing={!preview}
+                          device={device}
+                          data={previewData}
+                        />
+                        {selectedId === el.id && !preview && (
+                          <>
+                            <span className="absolute -top-5 left-0 z-10 rounded-t-md bg-orange-500 px-2 py-0.5 text-[10px] font-medium text-white">
+                              {el.type === "html"
+                                ? String(el.content.lang || "html").toUpperCase()
+                                : (REGISTRY[el.type]?.name ?? el.type)}
+                            </span>
+                            <div className="absolute -top-5 right-0 z-10 flex items-center rounded-t-md bg-orange-500 text-white">
+                              <span
+                                draggable
+                                onDragStart={(e) => {
+                                  e.stopPropagation();
+                                  e.dataTransfer.setData(
+                                    "application/x-element",
+                                    el.id,
+                                  );
+                                  e.dataTransfer.effectAllowed = "move";
+                                }}
+                                onDragEnd={() => setDropIndex(null)}
+                                title="Drag to reorder"
+                                className="cursor-grab p-1 hover:bg-orange-600 active:cursor-grabbing"
+                              >
+                                <GripVertical className="size-3.5" />
+                              </span>
+                              {el.type === "html" && !isRehearsal && (
+                                <button
+                                  type="button"
+                                  title="Edit code"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setLeftTab("code");
+                                  }}
+                                  className="p-1 hover:bg-orange-600"
+                                >
+                                  <Code className="size-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                title="Duplicate (Ctrl+D)"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  duplicate(el.id);
+                                }}
+                                className="p-1 hover:bg-orange-600"
+                              >
+                                <Copy className="size-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Delete"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  remove(el.id);
+                                }}
+                                className="p-1 hover:bg-red-600"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </React.Fragment>
+                  ))}
+                  {dropIndex === elements.length && hasElements && (
+                    <div className="relative z-20 h-0">
+                      <div className="absolute inset-x-0 -top-0.5 h-1 rounded-full bg-orange-500" />
+                    </div>
+                  )}
+
+                  {pageSettings.customCode.trim() &&
+                    pageSettings.customCodeLang !== "css" && (
+                      <div className="pointer-events-none border-t border-dashed border-orange-200">
+                        <CodePreview
+                          lang={pageSettings.customCodeLang}
+                          code={pageSettings.customCode}
+                          data={previewData}
+                        />
+                      </div>
+                    )}
+                </motion.div>
               </motion.div>
-            </motion.div>
+            </PreviewViewportContext.Provider>
           </div>
         </main>
 
@@ -2627,13 +2821,23 @@ export function ElementorBuilder({
                       </p>
                     )}
                     {selected.type === "html" && !isRehearsal && (
-                      <Field label="Language">
-                        <AceternitySelect
-                          value={String(selected.content.lang || "html")}
-                          onChange={(v) => setContent("lang", v)}
-                          options={["html", "css", "jsx", "tsx"]}
-                        />
-                      </Field>
+                      <>
+                        <Field label="Language">
+                          <AceternitySelect
+                            value={String(selected.content.lang || "html")}
+                            onChange={(v) => setContent("lang", v)}
+                            options={["html", "css", "jsx", "tsx"]}
+                          />
+                        </Field>
+                        <button
+                          type="button"
+                          onClick={() => setLeftTab("code")}
+                          className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:border-orange-300 hover:text-orange-600"
+                        >
+                          <Code className="size-4" />
+                          Open in code editor
+                        </button>
+                      </>
                     )}
                     {visibleKeys.map(renderContentField)}
                   </div>
@@ -2854,7 +3058,11 @@ export function ElementorBuilder({
                       />
                     </Accordion>
                     <Accordion title="Background">
-                      <BackgroundSection api={styleApi} cloud={cloud} />
+                      <BackgroundSection
+                        key={`${selected.id}:${device}`}
+                        api={styleApi}
+                        cloud={cloud}
+                      />
                     </Accordion>
                     <Accordion title="Border">
                       <Row>
@@ -3019,45 +3227,59 @@ export function ElementorBuilder({
                             rows={8}
                             spellCheck={false}
                             defaultValue={toCss(selected.styles)}
-                            onBlur={(e) =>
+                            onBlur={(e) => {
+                              const next = parseCss(e.target.value);
+                              // Only create an undo step when something actually changed.
+                              if (sameStyles(next, selected.styles)) return;
                               patchEl(selected.id, (el) => ({
                                 ...el,
-                                styles: parseCss(e.target.value),
-                              }))
-                            }
+                                styles: next,
+                              }));
+                            }}
                             className={`${areaCls} font-mono text-xs leading-5`}
                           />
                         </Field>
-                        <Field label="Scoped custom CSS (selectors allowed)">
-                          <textarea
-                            rows={6}
-                            spellCheck={false}
-                            placeholder={
-                              "&:hover { transform: scale(1.02); }\n.child { color: red; }"
-                            }
-                            value={
-                              selected.customCode?.language === "css"
-                                ? selected.customCode.code
-                                : ""
-                            }
-                            onChange={(e) =>
-                              patchEl(
-                                selected.id,
-                                (el) => ({
-                                  ...el,
-                                  customCode: e.target.value
-                                    ? ({
-                                        language: "css",
-                                        code: e.target.value,
-                                      } as CustomCode)
-                                    : null,
-                                }),
-                                `cc:${selected.id}`,
-                              )
-                            }
-                            className={`${areaCls} font-mono text-xs leading-5`}
-                          />
-                        </Field>
+                        {selected.type === "html" ? (
+                          // A code block's own code is saved into customCode, so scoped CSS
+                          // here would be overwritten on save. Style it inside its code instead.
+                          <p className="rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-500">
+                            Code blocks carry their own styles. Add CSS inside
+                            the block&apos;s code (for example in its{" "}
+                            <code className="text-orange-600">&lt;style&gt;</code>{" "}
+                            tag).
+                          </p>
+                        ) : (
+                          <Field label="Scoped custom CSS (selectors allowed)">
+                            <textarea
+                              rows={6}
+                              spellCheck={false}
+                              placeholder={
+                                "&:hover { transform: scale(1.02); }\n.child { color: red; }"
+                              }
+                              value={
+                                selected.customCode?.language === "css"
+                                  ? selected.customCode.code
+                                  : ""
+                              }
+                              onChange={(e) =>
+                                patchEl(
+                                  selected.id,
+                                  (el) => ({
+                                    ...el,
+                                    customCode: e.target.value
+                                      ? ({
+                                          language: "css",
+                                          code: e.target.value,
+                                        } as CustomCode)
+                                      : null,
+                                  }),
+                                  `cc:${selected.id}`,
+                                )
+                              }
+                              className={`${areaCls} font-mono text-xs leading-5`}
+                            />
+                          </Field>
+                        )}
                         <p className="text-xs text-slate-400">
                           Inline CSS applies when you click away. Scoped CSS only
                           affects this element.

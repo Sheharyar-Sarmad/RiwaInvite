@@ -4,6 +4,7 @@ import * as React from "react";
 import { motion } from "framer-motion";
 import { icons } from "lucide-react";
 import { CodePreview, type CodeLang } from "./CodeEditor";
+import type { InvitationData } from "@/lib/elementor/invitation-data";
 
 /* ========================================================================== */
 /* Types                                                                      */
@@ -37,6 +38,8 @@ type Props = {
    * When omitted (published page), overrides are emitted as @media rules instead.
    */
   device?: Device;
+  /** Invitation data for code blocks. Optional: omitted means the code's own injected data / EMPTY_DATA. */
+  data?: InvitationData;
 };
 
 /* ========================================================================== */
@@ -103,6 +106,20 @@ export const ENTRANCES: Record<string, { initial: any; animate: any }> = {
   rotateIn: { initial: { opacity: 0, rotate: -8, scale: 0.95 }, animate: { opacity: 1, rotate: 0, scale: 1 } },
 };
 
+/**
+ * Which code an `html` widget should render.
+ * The Code panel may save to `customCode` while older blocks keep `content.code`,
+ * so a non-CSS `customCode` wins; otherwise fall back to content.
+ */
+function resolveBlockCode(element: BuilderElement): { lang: CodeLang; code: string } {
+  const cc = element.customCode;
+  if (cc && cc.language !== "css" && cc.code?.trim()) {
+    return { lang: cc.language, code: cc.code };
+  }
+  const c = element.content ?? {};
+  return { lang: (c.lang as CodeLang) || "html", code: c.code || "" };
+}
+
 /* ========================================================================== */
 /* Small pieces                                                               */
 /* ========================================================================== */
@@ -154,7 +171,17 @@ const Placeholder = ({ css, label, dark, icon = "ImagePlus" }: { css: React.CSSP
 /* Widget body (the actual markup for each widget type)                       */
 /* ========================================================================== */
 
-function WidgetBody({ element, styles, editing }: { element: BuilderElement; styles: Record<string, string>; editing: boolean }) {
+function WidgetBody({
+  element,
+  styles,
+  editing,
+  data,
+}: {
+  element: BuilderElement;
+  styles: Record<string, string>;
+  editing: boolean;
+  data?: InvitationData;
+}) {
   const { id, type, content: c = {}, customCode } = element;
   const css = cssOf(styles);
   const attrs = { id: c._htmlId || undefined, className: c._className || undefined, "data-el": id } as const;
@@ -391,15 +418,21 @@ function WidgetBody({ element, styles, editing }: { element: BuilderElement; sty
 
     /* Raw HTML / JSX / TSX / CSS: never injected into the app DOM. */
     case "html": {
-      const lang: CodeLang = (c.lang as CodeLang) || "html";
-      const code: string = c.code || "";
+      const { lang, code } = resolveBlockCode(element);
       if (!code.trim()) return <Placeholder css={css} label="Empty code block — add code in the Content tab or the Code editor" icon="Code2" />;
-      
-      // A CSS block styles the whole invitation canvas (scoped so it can't leak into the builder UI)
+
+      // A CSS block styles the whole invitation canvas (scoped so it can't leak into the builder UI).
+      // The canvas root and the published page wrapper must both have class "riwa-canvas".
       if (lang === "css") return <style>{`@scope (.riwa-canvas) { ${code.replace(/<\/style/gi, "")} }`}</style>;
-      
-      // HTML/JSX/TSX runs in the CodePreview sandbox
-      return wrap(<div style={{ width: "100%", ...lock }}><CodePreview lang={lang} code={code} /></div>, { width: "100%", ...css });
+
+      // HTML/JSX/TSX runs in the CodePreview sandbox.
+      // In the builder, `lock` lets clicks pass through the iframe so the block gets selected.
+      return wrap(
+        <div style={{ width: "100%", ...lock }}>
+          <CodePreview lang={lang} code={code} data={data} />
+        </div>,
+        { width: "100%", ...css },
+      );
     }
 
     default:
@@ -416,7 +449,7 @@ function WidgetBody({ element, styles, editing }: { element: BuilderElement; sty
 /* Public component: shell = alignment + visibility + animation + responsive  */
 /* ========================================================================== */
 
-export function WidgetRenderer({ element, editing = false, device }: Props) {
+export function WidgetRenderer({ element, editing = false, device, data }: Props) {
   const c = element.content ?? {};
   if (c._hidden && !editing) return null;
 
@@ -436,7 +469,7 @@ export function WidgetRenderer({ element, editing = false, device }: Props) {
   const body = (
     <>
       {responsive && <style>{responsive}</style>}
-      <WidgetBody element={element} styles={styles} editing={editing} />
+      <WidgetBody element={element} styles={styles} editing={editing} data={data} />
     </>
   );
 
