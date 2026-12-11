@@ -17,7 +17,7 @@ export function Canvas({ elements, setSelectedElement, device }: { elements: any
           <motion.div
             key={el.id}
             onClick={(e) => { e.stopPropagation(); setSelectedElement(el); }}
-            className="relative group border-2 border-transparent hover:border-orange-400 p-2 -m-2 cursor-pointer transition-colors"
+className="relative group border-2 border-transparent hover:border-orange-400 p-0 m-0 cursor-pointer transition-colors"
           >
             {/* The Magic Renderer */}
             <WidgetRenderer element={el} />
