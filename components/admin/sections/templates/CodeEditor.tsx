@@ -159,20 +159,20 @@ export function CodeEditor({
     <div className="flex h-full min-h-0 flex-col bg-[#0f172a]">
       <div className="relative flex shrink-0 items-center gap-1 border-b border-slate-800 bg-[#0b1220] p-1.5">
         <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto [&::-webkit-scrollbar]:hidden">
-        {LANGS.map((l) => (
-          <button
-            key={l.id}
-            type="button"
-            onClick={() => onLanguageChange(l.id)}
-            className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-medium transition ${
-              language === l.id
-                ? "bg-orange-500 text-white"
-                : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-            }`}
-          >
-            {l.label}
-          </button>
-        ))}
+          {LANGS.map((l) => (
+            <button
+              key={l.id}
+              type="button"
+              onClick={() => onLanguageChange(l.id)}
+              className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                language === l.id
+                  ? "bg-orange-500 text-white"
+                  : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              }`}
+            >
+              {l.label}
+            </button>
+          ))}
         </div>
         <button
           type="button"
@@ -259,8 +259,103 @@ export function buildPreviewDoc(
   css = "",
   data: InvitationData = EMPTY_DATA,
 ): string {
-  const reset = `<style>html,body{margin:0;font-family:ui-sans-serif,system-ui,sans-serif}${css.replace(/<\/style/gi, "")}</style>`;
-  const height = `<script>const s=()=>parent.postMessage({__riwaH:document.documentElement.scrollHeight},"*");new ResizeObserver(s).observe(document.documentElement);addEventListener("load",s)</script>`;
+  const reset = `<style>
+*{box-sizing:border-box}
+html,body{
+  margin:0;
+  padding:0;
+  width:100%;
+  min-height:0;
+  font-family:ui-sans-serif,system-ui,sans-serif;
+}
+body{
+  overflow-x:hidden;
+}
+#root{
+  width:100%;
+  min-height:0;
+}
+${css.replace(/<\/style/gi, "")}
+</style>`;
+  const height = `
+<script>
+(function () {
+  let frame = 0;
+  let lastHeight = 0;
+
+  const measure = () => {
+    cancelAnimationFrame(frame);
+
+    frame = requestAnimationFrame(() => {
+      const root = document.getElementById("root");
+      const body = document.body;
+      const html = document.documentElement;
+
+      if (!body || !html) return;
+
+      const rootHeight = root
+        ? root.getBoundingClientRect().bottom + window.scrollY
+        : 0;
+
+      const height = Math.ceil(Math.max(
+        body.scrollHeight,
+        body.offsetHeight,
+        html.scrollHeight,
+        html.offsetHeight,
+        rootHeight
+      ));
+
+      if (height !== lastHeight) {
+        lastHeight = height;
+        parent.postMessage({ __riwaH: height }, "*");
+      }
+    });
+  };
+
+  const start = () => {
+    measure();
+
+    const resizeObserver = new ResizeObserver(measure);
+
+    resizeObserver.observe(document.documentElement);
+    resizeObserver.observe(document.body);
+
+    const root = document.getElementById("root");
+    if (root) resizeObserver.observe(root);
+
+    const mutationObserver = new MutationObserver(measure);
+
+    mutationObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      characterData: true
+    });
+
+    window.addEventListener("resize", measure);
+
+    document.addEventListener("load", measure, true);
+    document.addEventListener("loadedmetadata", measure, true);
+    document.addEventListener("loadeddata", measure, true);
+    document.addEventListener("canplay", measure, true);
+
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(measure);
+    }
+
+    setTimeout(measure, 100);
+    setTimeout(measure, 500);
+    setTimeout(measure, 1000);
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
+  }
+})();
+</script>
+`;
 
   if (lang === "html") {
     const html = resolveText(code, data, true);
@@ -314,20 +409,34 @@ export type CodePreviewProps = {
 
 export function CodePreview({ lang, code, css, data }: CodePreviewProps) {
   const ref = React.useRef<HTMLIFrameElement>(null);
-  const [h, setH] = React.useState(160);
+  const [h, setH] = React.useState(80);
 
   React.useEffect(() => {
     const on = (e: MessageEvent) => {
-      const payload = e.data as { __riwaH?: unknown } | null;
+      if (e.source !== ref.current?.contentWindow) return;
+
+      const payload = e.data as {
+        __riwaH?: unknown;
+      } | null;
+
       if (
-        e.source === ref.current?.contentWindow &&
-        typeof payload?.__riwaH === "number"
+        typeof payload?.__riwaH === "number" &&
+        Number.isFinite(payload.__riwaH)
       ) {
-        setH(Math.min(Math.max(payload.__riwaH, 60), 5000));
+        const nextHeight = Math.min(
+          Math.max(Math.ceil(payload.__riwaH), 1),
+          10000,
+        );
+
+        setH((previous) => (previous === nextHeight ? previous : nextHeight));
       }
     };
+
     window.addEventListener("message", on);
-    return () => window.removeEventListener("message", on);
+
+    return () => {
+      window.removeEventListener("message", on);
+    };
   }, []);
 
   const doc = React.useMemo(
@@ -341,7 +450,15 @@ export function CodePreview({ lang, code, css, data }: CodePreviewProps) {
       title="Custom code preview"
       srcDoc={doc}
       sandbox={lang === "jsx" || lang === "tsx" ? "allow-scripts" : ""}
-      style={{ width: "100%", height: h, border: 0, display: "block" }}
+      style={{
+        width: "100%",
+        height: `${h}px`,
+        minHeight: 0,
+        border: 0,
+        display: "block",
+        verticalAlign: "top",
+        overflow: "hidden",
+      }}
     />
   );
 }
