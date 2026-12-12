@@ -156,7 +156,11 @@ export function CodeEditor({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#0f172a]">
+    <div
+      data-lenis-prevent
+      className="flex h-full min-h-0 flex-col bg-[#0f172a]"
+    >
+      {" "}
       <div className="relative flex shrink-0 items-center gap-1 border-b border-slate-800 bg-[#0b1220] p-1.5">
         <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto [&::-webkit-scrollbar]:hidden">
           {LANGS.map((l) => (
@@ -239,7 +243,12 @@ export function CodeEditor({
             formatOnPaste: true,
             smoothScrolling: true,
             renderLineHighlight: "all",
-            scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
+            mouseWheelScrollSensitivity: 1.5,
+            scrollbar: {
+              verticalScrollbarSize: 12,
+              horizontalScrollbarSize: 12,
+              alwaysConsumeMouseWheel: false,
+            },
           }}
         />
       </div>
@@ -303,17 +312,29 @@ function toRunnableSource(src: string): string {
     .replace(/^\s*["']use (?:client|strict)["']\s*;?/gm, "");
 
   // export default function Name / class Name
-  const named = /export\s+default\s+(?:async\s+)?(?:function|class)\s+([A-Za-z_$][\w$]*)/.exec(out);
+  const named =
+    /export\s+default\s+(?:async\s+)?(?:function|class)\s+([A-Za-z_$][\w$]*)/.exec(
+      out,
+    );
   if (named) {
-    out = out.replace(/export\s+default\s+(?=(?:async\s+)?(?:function|class)\s)/, "");
+    out = out.replace(
+      /export\s+default\s+(?=(?:async\s+)?(?:function|class)\s)/,
+      "",
+    );
     if (named[1] !== "App") out += `\nconst App = ${named[1]};`;
   } else if (/export\s+default\s+(?:async\s+)?function\s*\(/.test(out)) {
     // export default function (props) { ... }
-    out = out.replace(/export\s+default\s+(async\s+)?function\s*\(/, "$1function App(");
+    out = out.replace(
+      /export\s+default\s+(async\s+)?function\s*\(/,
+      "$1function App(",
+    );
   } else {
     const ident = /export\s+default\s+([A-Za-z_$][\w$]*)\s*;?\s*$/m.exec(out);
     if (ident) {
-      out = out.replace(ident[0], ident[1] === "App" ? "" : `const App = ${ident[1]};`);
+      out = out.replace(
+        ident[0],
+        ident[1] === "App" ? "" : `const App = ${ident[1]};`,
+      );
     } else {
       // export default (props) => ... / export default memo(X)
       out = out.replace(/export\s+default\s+/, "const App = ");
@@ -424,7 +445,9 @@ ${rewriteViewportUnits(css).replace(/<\/style/gi, "")}
 
   // JSX / TSX — inject `data` once (resolver may already have done it)
   const withVh = rewriteViewportUnits(code);
-  const injected = withVh.includes(DATA_MARK) ? withVh : injectReactData(withVh, data);
+  const injected = withVh.includes(DATA_MARK)
+    ? withVh
+    : injectReactData(withVh, data);
   const src = toRunnableSource(injected);
 
   const presets =
@@ -580,7 +603,10 @@ export function CodePreview({
   React.useEffect(() => {
     const on = (e: MessageEvent) => {
       if (e.source !== ref.current?.contentWindow) return;
-      const payload = e.data as { __riwaH?: unknown; __riwaId?: unknown } | null;
+      const payload = e.data as {
+        __riwaH?: unknown;
+        __riwaId?: unknown;
+      } | null;
       if (!payload || payload.__riwaId !== docIdRef.current) return;
       if (typeof payload.__riwaH === "number") apply(payload.__riwaH);
     };
@@ -614,10 +640,17 @@ export function CodePreview({
     const ro = new ResizeObserver(measure);
     ro.observe(root);
     const mo = new MutationObserver(measure);
-    mo.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
+    mo.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      characterData: true,
+    });
     frameDoc.addEventListener("load", measure, true);
     frameDoc.fonts?.ready.then(measure).catch(() => {});
-    const timers = [100, 300, 700, 1200].map((ms) => window.setTimeout(measure, ms));
+    const timers = [100, 300, 700, 1200].map((ms) =>
+      window.setTimeout(measure, ms),
+    );
 
     remeasureRef.current = measure;
     cleanupRef.current = () => {

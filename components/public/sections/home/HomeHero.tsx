@@ -55,7 +55,7 @@ function useFit(
       const pad = Math.max(0, HEADER_PX - top);
       const avail = height - pad - BOTTOM_PAD;
       const natural = box.offsetHeight; // unaffected by the transform scale below
-      const raw = natural > 0 ? avail / natural : 1;
+      const raw = window.innerWidth >= 1024 && natural > 0 ? avail / natural : 1;
       const scale = Math.round(Math.min(1, Math.max(MIN_FIT, raw)) * 1000) / 1000;
       setFit((p) => (p.top === top && p.pad === pad && Math.abs(p.scale - scale) < 0.004 ? p : { top, pad, scale }));
     };
@@ -324,7 +324,7 @@ function Words({
         <span key={`${w}-${n}`} className="mr-[0.22em] inline-block overflow-hidden pb-[0.08em] align-bottom">
           <motion.span
             className="inline-block"
-            initial={reduce ? false : { y: "110%", rotate: 4 }}
+            initial={false}
             animate={{ y: "0%", rotate: 0 }}
             transition={{ duration: 1, ease: EASE, delay: start + n * 0.09 }}
           >
@@ -368,11 +368,11 @@ function ScatterBackground({ reduce }: { reduce: boolean }) {
   return (
     <div aria-hidden className="absolute inset-0 z-0 lg:hidden">
       <div className="absolute inset-0 bg-gradient-to-b from-[#fff1e4] via-[#fffafb] to-[#ffeede]" />
-      {PATCHES.map((p, n) => (
+      {PATCHES.slice(0, 2).map((p, n) => (
         <motion.div
           key={n}
-          initial={reduce ? false : { opacity: 0, scale: 0.85 }}
-          animate={reduce ? { opacity: 1 } : { opacity: 1, scale: 1, y: [0, -12, 0], rotate: [0, 2.5, 0] }}
+          initial={false}
+          animate={{ opacity: 1 }}
           transition={{
             opacity: { duration: 1.4, delay: 0.2 + n * 0.15 },
             scale: { duration: 1.4, delay: 0.2 + n * 0.15, ease: EASE },
@@ -521,6 +521,7 @@ export function HomeHero() {
   const contentRef = useRef<HTMLDivElement>(null);
   const inView = useInView(sectionRef, { amount: 0.1 });
   const wide = useMinWidth(1280);
+  const lg = useMinWidth(1024);
   const fit = useFit(sectionRef, contentRef);
 
   const mx = useMotionValue(0);
@@ -560,7 +561,7 @@ export function HomeHero() {
     const now = performance.now();
     if (now - lastTrail.current > 90) {
       lastTrail.current = now;
-      addSpark("trail", e.clientX, e.clientY);
+      
     }
   };
   const onPointerDown = (e: React.PointerEvent) => {
@@ -573,14 +574,14 @@ export function HomeHero() {
       ref={sectionRef}
       onPointerMove={onPointerMove}
       onPointerDown={onPointerDown}
-      style={{ height: `calc(100svh - ${fit.top}px)`, paddingTop: fit.pad }}
+      style={{ [lg ? "height" : "minHeight"]: `calc(100svh - ${fit.top}px)`, paddingTop: fit.pad }}
       className="relative flex w-full items-center justify-center overflow-hidden bg-[#fffafb]"
     >
       <motion.div aria-hidden style={reduce ? undefined : { x: bgX, y: bgY }} className="absolute inset-0 z-0 hidden lg:block">
         <motion.div style={reduce ? undefined : { y: photoY }} className="absolute inset-0">
           <motion.div
-            initial={reduce ? { opacity: 0 } : { scale: 1.2, opacity: 0, filter: "blur(10px)" }}
-            animate={reduce ? { opacity: 1 } : { scale: [1.1, 1.15, 1.1], opacity: 1, filter: "blur(0px)" }}
+            initial={false}
+            animate={{ scale: 1.1 }}
             transition={
               reduce
                 ? { duration: 1.2 }
@@ -592,14 +593,15 @@ export function HomeHero() {
             }
             className="absolute inset-0"
           >
-            <Image src="/home_hero_bg.png" alt="" fill priority sizes="100vw" quality={90} className="object-cover object-center" />
+            <Image src="/home_hero_bg.png" alt="" fill priority sizes="(min-width: 1024px) 100vw, 1px" quality={75} className="object-cover object-center" />
           </motion.div>
         </motion.div>
       </motion.div>
 
+      <style>{"@keyframes heroIn{from{transform:translateY(18px)}}@media (prefers-reduced-motion:no-preference){.hero-in>*{animation:heroIn .6s cubic-bezier(.16,1,.3,1)}}"}</style>
       <ScatterBackground reduce={reduce} />
       <div aria-hidden className="pointer-events-none absolute inset-0 z-0 bg-gradient-to-b from-white/20 via-transparent to-[#fffafb]" />
-      {!reduce && inView && <Confetti />}
+      {wide && !reduce && inView && <Confetti />}
 
       {wide && CHIPS.map((chip) => <FloatingChip key={chip.id} chip={chip} px={px} py={py} reduce={reduce} />)}
 
@@ -611,13 +613,13 @@ export function HomeHero() {
         <motion.div
           ref={contentRef}
           style={reduce ? undefined : { y: contentY, opacity: contentOpacity }}
-          className="mx-auto flex max-w-5xl flex-col items-center px-4 py-4 text-center sm:px-6 sm:py-6 lg:px-8"
+          className="hero-in mx-auto flex max-w-5xl flex-col items-center px-4 py-4 text-center sm:px-6 sm:py-6 lg:px-8"
         >
           <motion.div
             style={z}
             custom={0.5}
             variants={rise}
-            initial={reduce ? false : "hidden"}
+            initial={false}
             animate="visible"
             className="mb-4 inline-flex items-center gap-2 rounded-full border border-orange-200/70 bg-white/60 px-3 py-1 shadow-sm backdrop-blur-md sm:mb-5 sm:px-4 sm:py-1.5"
           >
@@ -641,7 +643,7 @@ export function HomeHero() {
             style={z}
             custom={1.5}
             variants={rise}
-            initial={reduce ? false : "hidden"}
+            initial={false}
             animate="visible"
             className="mb-6 max-w-[95%] font-[family-name:var(--font-body)] text-sm font-medium leading-relaxed text-gray-700 sm:mb-8 sm:max-w-3xl sm:text-lg"
           >
@@ -652,7 +654,7 @@ export function HomeHero() {
             style={z}
             custom={1.7}
             variants={rise}
-            initial={reduce ? false : "hidden"}
+            initial={false}
             animate="visible"
             className="flex w-full max-w-sm flex-row items-center justify-center gap-3 sm:max-w-none sm:gap-4"
           >
@@ -660,7 +662,7 @@ export function HomeHero() {
             <Cta href="/craft" label="Craft Your Vision" variant="secondary" />
           </motion.div>
 
-          <motion.div style={z} custom={1.95} variants={rise} initial={reduce ? false : "hidden"} animate="visible" className="flex w-full justify-center">
+          <motion.div style={z} custom={1.95} variants={rise} initial={false} animate="visible" className="flex w-full justify-center">
             <Story reduce={reduce} />
           </motion.div>
         </motion.div>

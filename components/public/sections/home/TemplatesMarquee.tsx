@@ -15,10 +15,9 @@ import {
 } from "framer-motion";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Eye, ShoppingBag, Sparkles } from "lucide-react";
 import { apiClient } from "@/lib/api/api_base";
-import {
-  TemplatePreviewModal,
-  TemplateData,
-} from "@/components/public/models/TemplatePreviewModel";
+import dynamic from "next/dynamic";
+import type { TemplateData } from "@/components/public/models/TemplatePreviewModel";
+const TemplatePreviewModal = dynamic(() => import("@/components/public/models/TemplatePreviewModel").then((m) => m.TemplatePreviewModal), { ssr: false });
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 const focusRing =
@@ -96,7 +95,7 @@ function DotField({
       xs = new Float32Array(cols * rows);
       ys = new Float32Array(cols * rows);
       fs = new Float32Array(cols * rows);
-      if (reduce) draw(0);
+      if (reduce || matchMedia("(pointer: coarse)").matches) draw(0);
     };
 
     const draw = (now: number) => {
@@ -247,9 +246,7 @@ function DotField({
     const ro = new ResizeObserver(resize);
     ro.observe(host);
 
-    if (reduce) {
-      return () => ro.disconnect();
-    }
+    if (reduce || matchMedia("(pointer: coarse)").matches) { return () => ro.disconnect(); }
 
     const toLocal = (e: PointerEvent) => {
       const r = host.getBoundingClientRect();
@@ -632,6 +629,7 @@ export function TemplatesMarquee() {
   const scrollerRef = useRef<HTMLUListElement>(null);
   const itemRefs = useRef<(HTMLLIElement | null)[]>([]);
   const activeRef = useRef(0);
+  const modalUsed = useRef(false);
   const drag = useRef<{ x: number; left: number; moved: boolean } | null>(null);
   const justDragged = useRef(false);
 
@@ -893,7 +891,7 @@ export function TemplatesMarquee() {
 
           <ul
             ref={scrollerRef}
-            role="listbox"
+            
             aria-label="Invitation templates"
             tabIndex={0}
             onKeyDown={onKeyDown}
@@ -963,10 +961,9 @@ export function TemplatesMarquee() {
         )}
       </section>
 
-      <TemplatePreviewModal
-        template={selectedTemplate}
-        onClose={() => setSelectedTemplate(null)}
-      />
+      {(modalUsed.current ||= !!selectedTemplate) && (
+        <TemplatePreviewModal template={selectedTemplate} onClose={() => setSelectedTemplate(null)} />
+      )}
     </>
   );
 }

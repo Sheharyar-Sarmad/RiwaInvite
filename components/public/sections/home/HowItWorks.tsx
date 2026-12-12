@@ -579,7 +579,7 @@ function DotGridBackground({
   reduce: boolean;
   lit: boolean;
 }) {
-  const drift = active && !reduce;
+  const drift = false;
 
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
@@ -588,13 +588,13 @@ function DotGridBackground({
         drift={drift}
         duration={18}
         path={{ x: [0, 60, 0], y: [0, 30, 0] }}
-        className="absolute -left-32 top-24 h-[420px] w-[420px] rounded-full bg-orange-300/30 blur-[120px]"
+        className="absolute -left-32 top-24 h-[420px] w-[420px] rounded-full bg-orange-300/30 blur-[120px] max-lg:hidden"
       />
       <Glow
         drift={drift}
         duration={22}
         path={{ x: [0, -50, 0], y: [0, -40, 0] }}
-        className="absolute -right-32 bottom-32 h-[420px] w-[420px] rounded-full bg-amber-300/30 blur-[120px]"
+        className="absolute -right-32 bottom-32 h-[420px] w-[420px] rounded-full bg-amber-300/30 blur-[120px] max-lg:hidden"
       />
       <div
         className="absolute inset-0"

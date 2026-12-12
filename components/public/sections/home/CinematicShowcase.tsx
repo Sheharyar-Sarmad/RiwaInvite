@@ -17,8 +17,8 @@ import {
   Minimize2,
   Expand,
 } from "lucide-react";
-import { Canvas, useFrame } from "@react-three/fiber";
-import * as THREE from "three";
+
+
 
 /* -------------------------------------------------------------------------- */
 /*  Data                                                                      */
@@ -92,114 +92,20 @@ function useInView<T extends Element>(rootMargin = "100px") {
 /* -------------------------------------------------------------------------- */
 /*  Three.js — instanced petals                                               */
 /* -------------------------------------------------------------------------- */
-const PETAL_COLORS = ["#ffffff", "#fbcfe8", "#fef08a", "#fed7aa", "#fecdd3"];
-
-function Petals({ count }: { count: number }) {
-  const mesh = useRef<THREE.InstancedMesh>(null);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-
-  const data = useMemo(
-    () =>
-      Array.from({ length: count }).map(() => ({
-        x: (Math.random() - 0.5) * 10,
-        y: Math.random() * 11 - 5,
-        z: (Math.random() - 0.5) * 4,
-        rx: Math.random() * Math.PI,
-        ry: Math.random() * Math.PI,
-        rz: Math.random() * Math.PI,
-        speed: Math.random() * 0.01 + 0.005,
-        phase: Math.random() * 10,
-        scale: Math.random() * 1.2 + 0.4,
-        color: new THREE.Color(
-          PETAL_COLORS[Math.floor(Math.random() * PETAL_COLORS.length)],
-        ),
-      })),
-    [count],
-  );
-
-  useEffect(() => {
-    const m = mesh.current;
-    if (!m) return;
-    data.forEach((p, i) => m.setColorAt(i, p.color));
-    if (m.instanceColor) m.instanceColor.needsUpdate = true;
-  }, [data]);
-
-  useFrame((state) => {
-    const m = mesh.current;
-    if (!m) return;
-    const t = state.clock.elapsedTime;
-    data.forEach((p, i) => {
-      p.y -= p.speed;
-      p.x += Math.sin(t * 1.5 + p.phase) * 0.003;
-      p.rx += p.speed * 0.4;
-      p.ry += p.speed * 0.2;
-      p.rz += p.speed * 0.3;
-      if (p.y < -5) {
-        p.y = 6;
-        p.x = (Math.random() - 0.5) * 14;
-      }
-      dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(p.rx, p.ry, p.rz);
-      dummy.scale.setScalar(p.scale);
-      dummy.updateMatrix();
-      m.setMatrixAt(i, dummy.matrix);
-    });
-    m.instanceMatrix.needsUpdate = true;
-  });
-
+function PetalSystem({ active, count }: { active: boolean; count: number; coarse: boolean }) {
   return (
-    <instancedMesh ref={mesh} args={[undefined, undefined, count]}>
-      <planeGeometry args={[0.15, 0.25]} />
-      <meshStandardMaterial
-        side={THREE.DoubleSide}
-        transparent
-        opacity={0.9}
-        roughness={0.2}
-        metalness={0.1}
-      />
-    </instancedMesh>
-  );
-}
-
-function PetalSystem({
-  active,
-  count,
-  coarse,
-}: {
-  active: boolean;
-  count: number;
-  coarse: boolean;
-}) {
-  return (
-    <div className="pointer-events-none absolute inset-0 z-10">
-      <Canvas
-        dpr={coarse ? [1, 1.25] : [1, 1.5]}
-        frameloop={active ? "always" : "never"}
-        camera={{ position: [0, 0, 8], fov: 45 }}
-        gl={{ antialias: false, powerPreference: "low-power", alpha: true }}
-      >
-        <ambientLight intensity={1.5} />
-        <directionalLight
-          position={[10, 10, 10]}
-          intensity={2}
-          color="#ffffff"
-        />
-        <directionalLight
-          position={[-10, -10, -10]}
-          intensity={1}
-          color="#f97316"
-        />
-        <Petals count={count} />
-      </Canvas>
+    <div aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+      <style>{"@keyframes fall{from{transform:translateY(-10vh) rotate(0)}to{transform:translateY(48rem) rotate(420deg)}}"}</style>
+      {active && Array.from({ length: Math.min(16, count) }, (_, i) => (
+        <span key={i} className="absolute top-0 h-4 w-2.5 rounded-[100%_0]"
+          style={{ left: `${(i * 37) % 100}%`, background: ["#fff", "#fbcfe8", "#fef08a", "#fed7aa"][i % 4], animation: `fall ${8 + (i % 5) * 2}s linear ${-i * 1.3}s infinite` }} />
+      ))}
     </div>
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/*  Preview video — plays only while on screen                                */
-/* -------------------------------------------------------------------------- */
 function PreviewVideo({ src }: { src: string }) {
-  const [wrap, inView] = useInView<HTMLDivElement>("150px");
+  const [wrap, inView] = useInView<HTMLDivElement>("0px");
   const vid = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -213,11 +119,7 @@ function PreviewVideo({ src }: { src: string }) {
     <div ref={wrap} className="absolute inset-0">
       <video
         ref={vid}
-        src={src}
-        muted
-        loop
-        playsInline
-        preload="metadata"
+        src={inView ? src : undefined} muted loop playsInline preload="none" aria-hidden
         className="h-full w-full object-cover transition-transform duration-700 group-hover/card:scale-105"
       />
     </div>
@@ -524,9 +426,7 @@ export function CinematicShowcase() {
               <Image
                 src={POSTER}
                 alt="Riwainvite cinematic preview"
-                fill
-                priority
-                sizes="(min-width:1024px) 66vw, 100vw"
+                fill sizes="(min-width:1024px) 66vw, 100vw"
                 className="object-cover transition-transform duration-1000 group-hover:scale-105"
               />
               <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-1/2 bg-gradient-to-t from-orange-950/35 to-transparent" />

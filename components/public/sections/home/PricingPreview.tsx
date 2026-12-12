@@ -831,14 +831,14 @@ export function PricingPreview() {
         <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
           <div className="absolute inset-0 bg-gradient-to-b from-[#fff4ea] to-[#fbdcc0]" />
           <motion.div
-            animate={reduce ? undefined : { x: [0, 60, 0], y: [0, 30, 0] }}
+            
             transition={{ duration: 18, repeat: Infinity, ease: "easeInOut" }}
-            className="absolute -left-32 top-10 h-[420px] w-[420px] rounded-full bg-orange-300/30 blur-[120px]"
+            className="absolute -left-32 top-10 h-[420px] w-[420px] rounded-full bg-orange-300/30 blur-[120px] max-lg:hidden"
           />
           <motion.div
-            animate={reduce ? undefined : { x: [0, -50, 0], y: [0, -40, 0] }}
+            
             transition={{ duration: 22, repeat: Infinity, ease: "easeInOut" }}
-            className="absolute -right-32 bottom-0 h-[420px] w-[420px] rounded-full bg-amber-300/30 blur-[120px]"
+            className="absolute -right-32 bottom-0 h-[420px] w-[420px] rounded-full bg-amber-300/30 blur-[120px] max-lg:hidden"
           />
           <div
             className="absolute inset-0"

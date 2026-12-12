@@ -167,7 +167,7 @@ function ProductCard({
         }}
       >
         <motion.div
-          animate={reduce ? undefined : { y: [0, -float, 0] }}
+          
           transition={{ duration: 7 + depth * 2, repeat: Infinity, ease: "easeInOut" }}
           whileHover={reduce ? undefined : { scale: 1.015, transition: { duration: 0.4, ease: EASE } }}
           className="relative"
@@ -370,7 +370,6 @@ export function CraftTeaser() {
             depth={1.1}
             baseRotate={3}
             float={12}
-            priority
             delay={0.15}
             scrollY={scrollYProgress}
             scrollSpeed={-34}
