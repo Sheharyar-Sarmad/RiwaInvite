@@ -248,13 +248,18 @@ export function PreviewClient({ id }: { id: string }) {
   const hasMusic = !!musicSrc;
   const dockShown = mode === "frame" ? true : dockVisible;
 
-  const renderElements = (d: "desktop" | "mobile") =>
-    schema.elements.map((el: any) => (
-      <div key={el.id} className="relative w-full">
-        <WidgetRenderer element={resolveElement(el, previewData)} editing={false} device={d} />
-      </div>
-    ));
-
+const renderElements = (d: "desktop" | "mobile") =>
+  schema.elements.map((el: any) => (
+    <div key={el.id} className="relative w-full">
+      <WidgetRenderer
+        element={resolveElement(el, previewData)}
+        editing={false}
+        device={d}
+        data={previewData}
+      />
+    </div>
+  ));
+  
   return (
     <div
       className="fixed inset-0 z-[99999] flex flex-col overflow-hidden bg-[#0a0a0a]"

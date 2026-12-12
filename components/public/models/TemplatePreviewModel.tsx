@@ -732,17 +732,18 @@ function ModalContent({
 
           {pageCss && <style>{`@scope (.riwa-canvas) { ${pageCss} }`}</style>}
 
-          <div className={`riwa-canvas min-h-full ${isMobile ? "pb-4 pt-8" : "p-6"} ${isFullscreen ? "pt-6" : ""}`}>
-            {schema.elements.map((el: any) => (
-              <div key={el.id} className="relative">
-                <WidgetRenderer
-                  element={resolveElement(el, previewData)}
-                  editing={false}
-                  device={isMobile ? "mobile" : "desktop"}
-                />
-              </div>
-            ))}
-          </div>
+     <div className={`riwa-canvas min-h-full ${isMobile ? "pb-4 pt-8" : "p-6"} ${isFullscreen ? "pt-6" : ""}`}>
+  {schema.elements.map((el: any) => (
+    <div key={el.id} className="relative">
+      <WidgetRenderer
+        element={resolveElement(el, previewData)}
+        editing={false}
+        device={isMobile ? "mobile" : "desktop"}
+        data={previewData}
+      />
+    </div>
+  ))}
+</div>
 
           {/* Loading skeleton */}
           <AnimatePresence>
