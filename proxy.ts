@@ -32,6 +32,7 @@ const allowedHeaders: string[] = [
   "x-requested-with",
   "x-csrf-token",
 ];
+// monica limo
 
 const allowedHeadersSet = new Set<string>(
   allowedHeaders.map((header: string) => header.toLowerCase()),
