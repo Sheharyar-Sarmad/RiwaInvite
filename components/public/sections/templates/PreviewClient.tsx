@@ -22,6 +22,7 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Signal,
   Wifi,
   BatteryFull,
@@ -52,6 +53,65 @@ function isDarkColor(c?: string) {
   return 0.299 * r + 0.587 * g + 0.114 * b < 140;
 }
 
+/* ---------- "keep scrolling" cue ---------- */
+function ScrollCue({
+  show,
+  compact,
+  reduce,
+  onClick,
+}: {
+  show: boolean;
+  compact: boolean;
+  reduce: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <motion.button
+      type="button"
+      onClick={onClick}
+      tabIndex={show ? 0 : -1}
+      aria-hidden={!show}
+      aria-label="Scroll down to explore the full invitation"
+      initial={{ opacity: 0, y: 16 }}
+      animate={{ opacity: show ? 1 : 0, y: show ? 0 : 16 }}
+      transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+      className={`group flex items-center gap-3 rounded-full border border-white/15 bg-[#141414]/85 text-left text-white shadow-[0_18px_50px_-15px_rgba(0,0,0,0.85)] backdrop-blur-xl ${
+        compact ? "px-2.5 py-2" : "px-3 py-2.5 pr-5"
+      } ${show ? "pointer-events-auto" : "pointer-events-none"}`}
+    >
+      <span
+        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${primaryBtn}`}
+      >
+        {!reduce && (
+          <motion.span
+            aria-hidden
+            className="pointer-events-none absolute inset-0 rounded-full border border-orange-300/70"
+            animate={{ scale: [1, 1.7], opacity: [0.7, 0] }}
+            transition={{ duration: 1.8, repeat: Infinity, ease: "easeOut" }}
+          />
+        )}
+        <motion.span
+          animate={reduce ? undefined : { y: [0, 4, 0] }}
+          transition={{ duration: 1.4, repeat: Infinity, ease: "easeInOut" }}
+          className="flex"
+        >
+          <ChevronDown className="h-5 w-5" />
+        </motion.span>
+      </span>
+      <span className="min-w-0 pr-1">
+        <span className="block text-[13px] font-bold leading-tight">
+          {compact ? "Scroll down, there's more" : "Scroll down to explore"}
+        </span>
+        {!compact && (
+          <span className="mt-0.5 block text-[11px] font-medium leading-snug text-neutral-400">
+            This isn&apos;t just a hero section. It&apos;s a full, scrollable invitation.
+          </span>
+        )}
+      </span>
+    </motion.button>
+  );
+}
+
 export function PreviewClient({ id }: { id: string }) {
   const reduce = useReducedMotion() ?? false;
 
@@ -61,6 +121,13 @@ export function PreviewClient({ id }: { id: string }) {
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [vp, setVp] = useState<{ w: number; h: number } | null>(null);
   const [dockVisible, setDockVisible] = useState(true);
+
+  // scroll cue
+  const [cueVisible, setCueVisible] = useState(true);
+  const [scrollable, setScrollable] = useState(false);
+  const lastCueY = useRef(0);
+  const fullScrollRef = useRef<HTMLDivElement>(null);
+  const phoneScrollRef = useRef<HTMLDivElement>(null);
 
   // media
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -151,8 +218,27 @@ export function PreviewClient({ id }: { id: string }) {
   useEffect(() => {
     scrollProgress.set(0);
     lastY.current = 0;
+    lastCueY.current = 0;
     setDockVisible(true);
+    setCueVisible(true);
   }, [mode, fullDevice, scrollProgress]);
+
+  // only offer the cue when the invitation is actually taller than the view
+  const measureScrollable = useCallback(() => {
+    const el = mode === "frame" ? phoneScrollRef.current : fullScrollRef.current;
+    if (!el) return;
+    setScrollable(el.scrollHeight - el.clientHeight > 80);
+  }, [mode]);
+
+  useEffect(() => {
+    // content (images, widgets) settles after first paint, so measure a few times
+    const timers = [600, 2000, 5000].map((ms) => window.setTimeout(measureScrollable, ms));
+    window.addEventListener("resize", measureScrollable);
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      window.removeEventListener("resize", measureScrollable);
+    };
+  }, [measureScrollable, template, device, vp?.w]);
 
   const handleScroll = useCallback(
     (e: React.UIEvent<HTMLDivElement>, canHideDock: boolean) => {
@@ -160,6 +246,15 @@ export function PreviewClient({ id }: { id: string }) {
       const y = el.scrollTop;
       const max = el.scrollHeight - el.clientHeight;
       scrollProgress.set(max > 0 ? y / max : 0);
+
+      // scroll cue: hide while scrolling down, bring it back when scrolling up (or at the top)
+      const d = y - lastCueY.current;
+      if (y <= 40) setCueVisible(true);
+      else if (y >= max - 8) setCueVisible(false);
+      else if (d > 6) setCueVisible(false);
+      else if (d < -6) setCueVisible(true);
+      if (Math.abs(d) > 6 || y <= 40 || y >= max - 8) lastCueY.current = y;
+
       if (!canHideDock) return;
       if (y > lastY.current + 6 && y > 120 && y < max - 8) setDockVisible(false);
       else if (y < lastY.current - 6 || y <= 120 || y >= max - 8) setDockVisible(true);
@@ -247,19 +342,30 @@ export function PreviewClient({ id }: { id: string }) {
   const musicSrc = template.musicUrls?.[0];
   const hasMusic = !!musicSrc;
   const dockShown = mode === "frame" ? true : dockVisible;
+  const showCue = cueVisible && scrollable;
 
-const renderElements = (d: "desktop" | "mobile") =>
-  schema.elements.map((el: any) => (
-    <div key={el.id} className="relative w-full">
-      <WidgetRenderer
-        element={resolveElement(el, previewData)}
-        editing={false}
-        device={d}
-        data={previewData}
-      />
-    </div>
-  ));
-  
+  // click the cue: glide down about one screen
+  const scrollDown = () => {
+    const el = mode === "frame" ? phoneScrollRef.current : fullScrollRef.current;
+    if (!el) return;
+    el.scrollBy({
+      top: Math.round(el.clientHeight * 0.9),
+      behavior: reduce ? "auto" : "smooth",
+    });
+  };
+
+  const renderElements = (d: "desktop" | "mobile") =>
+    schema.elements.map((el: any) => (
+      <div key={el.id} className="relative w-full">
+        <WidgetRenderer
+          element={resolveElement(el, previewData)}
+          editing={false}
+          device={d}
+          data={previewData}
+        />
+      </div>
+    ));
+
   return (
     <div
       className="fixed inset-0 z-[99999] flex flex-col overflow-hidden bg-[#0a0a0a]"
@@ -270,6 +376,7 @@ const renderElements = (d: "desktop" | "mobile") =>
         {mode === "full" ? (
           <motion.div
             key={`full-${fullDevice}`}
+            ref={fullScrollRef}
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -16 }}
@@ -322,7 +429,7 @@ const renderElements = (d: "desktop" | "mobile") =>
             <div className="pointer-events-none absolute left-8 top-8 hidden max-w-[260px] lg:block">
               <p className="line-clamp-2 text-lg font-bold text-white">{template.name}</p>
               <p className="mt-1 text-xs font-medium text-neutral-500">
-                Mobile preview · scroll inside the phone
+                Mobile preview · scroll inside the phone to see the full invitation
               </p>
             </div>
 
@@ -396,6 +503,7 @@ const renderElements = (d: "desktop" | "mobile") =>
 
                       {/* scroller */}
                       <div
+                        ref={phoneScrollRef}
                         onScroll={(e) => handleScroll(e, false)}
                         className="min-h-0 flex-1 overflow-y-auto overscroll-contain [&::-webkit-scrollbar]:hidden"
                         style={{ background: pageBg }}
@@ -404,6 +512,11 @@ const renderElements = (d: "desktop" | "mobile") =>
                           <style>{`@scope (.preview-canvas-mobile) { ${schema.pageSettings.customCss} }`}</style>
                         )}
                         <div className="preview-canvas-mobile w-full">{renderElements("mobile")}</div>
+                      </div>
+
+                      {/* scroll cue (inside the phone) */}
+                      <div className="pointer-events-none absolute inset-x-0 bottom-7 z-40 flex justify-center px-3">
+                        <ScrollCue show={showCue} compact reduce={reduce} onClick={scrollDown} />
                       </div>
 
                       {/* home indicator */}
@@ -428,6 +541,18 @@ const renderElements = (d: "desktop" | "mobile") =>
           style={{ scaleX: progressX }}
           className="pointer-events-none fixed inset-x-0 top-0 z-[100001] h-[3px] origin-left bg-gradient-to-r from-orange-500 to-amber-300"
         />
+      )}
+
+      {/* ================= SCROLL CUE (full view) ================= */}
+      {mode === "full" && (
+        <div
+          className="pointer-events-none fixed inset-x-0 z-[100000] flex justify-center px-4"
+          style={{ bottom: "calc(6.5rem + env(safe-area-inset-bottom, 0px))" }}
+        >
+          <div className={isSmall ? "max-w-[calc(100%-7.5rem)]" : ""}>
+            <ScrollCue show={showCue} compact={isSmall} reduce={reduce} onClick={scrollDown} />
+          </div>
+        </div>
       )}
 
       {/* ================= MEDIA DOCK ================= */}
