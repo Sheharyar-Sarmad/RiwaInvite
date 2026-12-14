@@ -386,7 +386,7 @@ function ScatterBackground({ reduce }: { reduce: boolean }) {
             src="/home_hero_bg.png"
             alt=""
             fill
-            sizes="(max-width: 640px) 240px, 400px"
+            sizes="(max-width: 640px) 240px, 400px" quality={50}
             className="object-cover"
             style={{ objectPosition: p.pos, transform: `scale(${p.z})`, transformOrigin: p.pos }}
           />

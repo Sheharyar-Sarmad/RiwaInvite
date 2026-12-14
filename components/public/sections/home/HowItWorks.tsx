@@ -395,7 +395,7 @@ function StepVisual({
                   alt={step.alt}
                   fill
                   sizes="(min-width: 1024px) 560px, 100vw"
-                  quality={80}
+                  quality={70}
                   loading={near ? "eager" : "lazy"}
                   fetchPriority={near && priority ? "high" : "auto"}
                   placeholder="blur"

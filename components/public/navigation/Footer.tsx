@@ -962,7 +962,7 @@ export function Footer() {
           src="/home_hero_bg.png"
           alt=""
           fill
-          className="object-cover object-center opacity-15"
+          sizes="100vw" quality={35} className="object-cover object-center opacity-15"
         />
         <div className="absolute inset-0 bg-gradient-to-b from-[#0a0a0a]/80 via-[#0a0a0a]/95 to-[#0a0a0a]" />
       </div>

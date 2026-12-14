@@ -177,7 +177,7 @@ function ProductCard({
               src={src}
               alt={alt}
               fill
-              sizes="(min-width: 1024px) 45vw, 80vw"
+              sizes="(min-width: 1024px) 45vw, 80vw" quality={70}
               className="object-cover"
               priority={priority}
             />

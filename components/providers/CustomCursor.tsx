@@ -50,7 +50,7 @@ export function CustomCursor() {
   }, [hidden]);
 
   if (hidden) return null;
-  const base = "pointer-events-none fixed left-0 top-0 z-[2147483647] rounded-full opacity-0";
+  const base = "pointer-events-none fixed left-0 top-0 z-[2147483647] rounded-full opacity-0 will-change-transform";
   return (
     <>
       <style>{".lite-cursor,.lite-cursor *{cursor:none!important}"}</style>

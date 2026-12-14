@@ -426,7 +426,7 @@ export function CinematicShowcase() {
               <Image
                 src={POSTER}
                 alt="Riwainvite cinematic preview"
-                fill sizes="(min-width:1024px) 66vw, 100vw"
+                fill quality={70} sizes="(min-width:1024px) 66vw, 100vw"
                 className="object-cover transition-transform duration-1000 group-hover:scale-105"
               />
               <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-1/2 bg-gradient-to-t from-orange-950/35 to-transparent" />

@@ -53,7 +53,23 @@ function useOverlayOpen() {
       if (!frame) frame = requestAnimationFrame(check);
     };
     check();
-    const mo = new MutationObserver(schedule);
+    const mo = new MutationObserver((records) => {
+      for (const r of records) {
+        if (r.type === "attributes") {
+          schedule();
+          return;
+        }
+        for (const list of [r.addedNodes, r.removedNodes]) {
+          for (let i = 0; i < list.length; i++) {
+            const n = list[i] as Element;
+            if (n.nodeType === 1 && (n.matches(OVERLAY_SELECTOR) || n.querySelector(OVERLAY_SELECTOR))) {
+              schedule();
+              return;
+            }
+          }
+        }
+      }
+    });
     mo.observe(document.body, {
       childList: true,
       subtree: true,
@@ -492,7 +508,7 @@ export function Navbar() {
         {/* The bar morphs from a full-width strip into a floating island on scroll */}
         <div
           className={cn(
-            "pointer-events-auto relative border backdrop-blur-xl backdrop-saturate-150 transition-[width,max-width,margin-top,border-radius,background-color,border-color,box-shadow] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+            "pointer-events-auto relative border backdrop-blur-md transition-[width,max-width,margin-top,border-radius,background-color,border-color,box-shadow] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
             scrolled
               ? "mt-3 w-[calc(100%-1.5rem)] max-w-6xl rounded-2xl border-stone-200/80 bg-white/80 shadow-[0_14px_34px_-14px_rgba(28,25,23,0.32)]"
               : "mt-0 w-full max-w-[120rem] rounded-none border-transparent border-b-stone-200/60 bg-white/70",

@@ -304,7 +304,7 @@ function PlanCard({
           />
         )}
 
-        <div className="relative flex h-full flex-col overflow-hidden rounded-[calc(1.75rem-1px)] bg-gradient-to-br from-[#fffaf6] via-[#fff3e8] to-[#fde6d3] backdrop-blur-xl">
+        <div className="relative flex h-full flex-col overflow-hidden rounded-[calc(1.75rem-1px)] bg-gradient-to-br from-[#fffaf6] via-[#fff3e8] to-[#fde6d3]">
           {/* Cursor light and glossy sheen */}
           <motion.div
             aria-hidden

@@ -404,7 +404,7 @@ export function SmoothScroll({ children }: { children: React.ReactNode }) {
       wheelMultiplier: 0.9,
       touchMultiplier: 1.5,
       smoothWheel: !reduce,
-      syncTouch: true,
+      syncTouch: false,
       // gsap.ticker drives lenis.raf() in LenisManager; don't run a second loop.
       autoRaf: false,
       // Native scrolling inside modals, marked containers, or any nested scroller

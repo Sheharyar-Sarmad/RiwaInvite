@@ -77,7 +77,7 @@ function Pic({
         alt=""
         aria-hidden
         fill
-        sizes={sizes}
+        sizes={sizes} quality={70}
         className={cn(
           fit === "cover" ? "object-cover" : "object-contain",
           "transition-transform duration-700 group-hover:scale-[1.04]"

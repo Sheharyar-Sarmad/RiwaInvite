@@ -80,7 +80,7 @@ function DotField({
 
     const resize = () => {
       const r = host.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       w = r.width;
       h = r.height;
       canvas.width = Math.round(w * dpr);
@@ -277,8 +277,13 @@ function DotField({
 
     // Only animate while the section is on screen.
     let raf = 0;
+    let lastIdle = 0;
     const loop = (now: number) => {
-      draw(now);
+      const idle = hoverTarget === 0 && hover < 0.02 && ripples.length === 0;
+      if (!idle || now - lastIdle > 66) {
+        draw(now);
+        if (idle) lastIdle = now;
+      }
       raf = requestAnimationFrame(loop);
     };
     const io = new IntersectionObserver(([entry]) => {
@@ -484,7 +489,7 @@ function TemplateCard({
                 src={template.thumbnailUrl}
                 alt={template.name}
                 fill
-                quality={90}
+                quality={75}
                 sizes="(max-width: 640px) 58vw, 340px"
                 priority={priority}
                 draggable={false}
@@ -824,12 +829,12 @@ export function TemplatesMarquee() {
         <motion.div
           aria-hidden
           style={reduce ? undefined : { y: orbY }}
-          className="pointer-events-none absolute left-1/2 top-0 z-0 h-[300px] w-[500px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-orange-500/10 blur-[100px] sm:h-[500px] sm:w-[800px] sm:blur-[120px]"
+          className="pointer-events-none absolute left-1/2 top-0 z-0 h-[300px] w-[500px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-orange-500/10 blur-[100px] sm:h-[500px] sm:w-[800px] sm:blur-[120px] max-lg:hidden"
         />
         {/* fixed orange spotlight behind the carousel, the same for every template */}
         <div
           aria-hidden
-          className="pointer-events-none absolute left-1/2 top-[58%] z-0 h-[460px] w-[460px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-orange-500/[0.13] blur-[120px]"
+          className="pointer-events-none absolute left-1/2 top-[58%] z-0 h-[460px] w-[460px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-orange-500/[0.13] blur-[120px] max-lg:hidden"
         />
 
         {/* ---------------- header ---------------- */}
@@ -909,7 +914,7 @@ export function TemplatesMarquee() {
                 key={t.id}
                 template={t}
                 active={i === active}
-                priority={i < 4}
+                priority={false}
                 reduce={reduce}
                 enterDelay={Math.abs(i - startIndex) * 0.1}
                 liRef={(el) => {
