@@ -1,0 +1,7 @@
+﻿packages: []
+
+allowBuilds:
+  '@whiskeysockets/baileys': true
+  esbuild: true
+  onnxruntime-node: false
+  protobufjs: true

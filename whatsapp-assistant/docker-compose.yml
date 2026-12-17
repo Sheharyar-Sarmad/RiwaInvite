@@ -1,0 +1,25 @@
+
+services:
+  whatsapp-assistant:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: riwainvite-whatsapp-assistant
+    restart: unless-stopped
+
+    env_file:
+      - .env
+
+    environment:
+      TRANSFORMERS_CACHE_DIR: /app/.cache/transformers
+
+    ports:
+      - "7000:7000"
+
+    volumes:
+      - transformers-cache:/app/.cache/transformers
+
+volumes:
+  transformers-cache:
+    name: riwainvite-transformers-cache
